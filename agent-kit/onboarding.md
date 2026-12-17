@@ -2,7 +2,8 @@
 
 Uso: el panel genera este texto ya relleno al dar de alta un agente
 (nombre, código de un solo uso con su caducidad y hora diaria escalonada:
-Muse 1 7:00, Muse 2 7:03, Muse 3 7:06, Muse 4 7:09, Muse 5 7:12,
+Muse 1 coordinador 7:00, Muse 2 7:03, Muse 3 7:06, Muse 4 7:09,
+Muse 5 7:12,
 Europe/Madrid). Jon lo copia con un clic y lo pega una sola vez en el chat
 de ese agente. El kit se descarga de la propia plataforma
 (`/agentes/kit/...`, ficheros sin secretos); el código va dentro del texto

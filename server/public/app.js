@@ -356,8 +356,9 @@ $('softwareList').addEventListener('change', renderCompare);
 
 // ---------- Crear agente / código una vez / revocar ----------
 // Hora diaria escalonada del equipo: Muse 1 a las 7:00, 2 a las 7:03, etc.
+// El número va tras «Muse» y puede llevar texto detrás («Muse 1 coordinador»).
 function dailyHourFor(agentName) {
-  const match = /(\d+)\s*$/.exec(agentName || '');
+  const match = /Muse\s+(\d+)/i.exec(agentName || '') || /(\d+)\s*$/.exec(agentName || '');
   if (!match) return '7:00';
   const n = Number(match[1]);
   if (n < 1 || n > 20) return '7:00';
