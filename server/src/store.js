@@ -341,6 +341,22 @@ export function createStore(pool) {
       return { agent: rows[0], signals: signals.rows };
     },
 
+    // Borra un agente del todo (orden de Jon desde la papelera de su
+    // tarjeta). Transaccional: las FK se encargan del resto —
+    // inventarios, señales y asignaciones suyas caen en cascada (con
+    // sus eventos); los encargos que él dejó a otros se quedan con
+    // autor «desconocido» (SET NULL) y los adjuntos de Jon no se tocan.
+    // Su código de alta y su token dejan de valer al desaparecer la fila.
+    async deleteAgent(id) {
+      return withTransaction(async (client) => {
+        const { rows } = await client.query(
+          'DELETE FROM agents WHERE id = $1 RETURNING id, name, status',
+          [id],
+        );
+        return rows[0] || null;
+      });
+    },
+
     async revokeAgentToken(id) {
       const { rows } = await pool.query(`
         UPDATE agents

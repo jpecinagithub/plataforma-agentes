@@ -194,6 +194,19 @@
     </div>
   </div>
 
+  <!-- Confirmación de borrado de un agente (papelera de su tarjeta) -->
+  <div id="deleteAgentModal" class="modal-backdrop" hidden>
+    <div class="modal" role="alertdialog" aria-modal="true"
+         aria-labelledby="deleteAgentTitle" aria-describedby="deleteAgentText">
+      <h2 id="deleteAgentTitle">Borrar agente</h2>
+      <p id="deleteAgentText"></p>
+      <div class="modal-actions">
+        <button id="cancelDeleteAgentBtn" class="btn" type="button">Cancelar</button>
+        <button id="confirmDeleteAgentBtn" class="btn btn-danger-solid" type="button">Borrar</button>
+      </div>
+    </div>
+  </div>
+
   <script src="./app.js"></script>
 </body>
 </html>

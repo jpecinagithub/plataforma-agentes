@@ -441,6 +441,18 @@ export function createApp({ store, config, logger = console }) {
       },
     },
     {
+      // Papelera de la tarjeta: borra el agente y lo suyo (inventario,
+      // señales, asignaciones); los encargos y adjuntos se quedan.
+      method: 'DELETE', pattern: /^\/api\/agents\/([0-9a-fA-F-]{36})$/,
+      handler: async (req, res, [id]) => {
+        requirePanelHeader(req);
+        await requireAdmin(req);
+        const row = await store.deleteAgent(id);
+        if (!row) throw new HttpError(404, 'agente_no_encontrado', 'Ese agente no existe.');
+        sendJson(req, res, 200, { deleted: { id: row.id, name: row.name, status: row.status } });
+      },
+    },
+    {
       method: 'POST', pattern: /^\/api\/agents\/([0-9a-fA-F-]{36})\/revoke-token$/,
       handler: async (req, res, [id]) => {
         requirePanelHeader(req);

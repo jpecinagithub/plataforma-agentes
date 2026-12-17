@@ -436,6 +436,89 @@ test('flujo completo: setup → login → alta → inventario → MCP → revoca
     });
     assert.equal(r.status, 200);
     assert.notEqual(r.json.token, token);
+    const token1Nuevo = r.json.token;
+
+    // ---------- Borrar agentes (papelera) ----------
+    // Pendiente de alta: sin sesión 401, sin cabecera del panel 403,
+    // con sesión se borra y su código de alta deja de valer.
+    r = await call('/api/agents', {
+      method: 'POST', headers: auth, body: { name: 'Muse 6' },
+    });
+    assert.equal(r.status, 201);
+    const pendienteId = r.json.agent.id;
+    const pendienteCode = r.json.enrollCode;
+    assert.equal((await call(`/api/agents/${pendienteId}`, {
+      method: 'DELETE', headers: { 'x-agentes-panel': '1' },
+    })).status, 401);
+    assert.equal((await call(`/api/agents/${pendienteId}`, {
+      method: 'DELETE', headers: { Cookie: session },
+    })).status, 403);
+    r = await call(`/api/agents/${pendienteId}`, { method: 'DELETE', headers: auth });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.deleted.name, 'Muse 6');
+    assert.equal(r.json.deleted.status, 'pendiente_alta');
+    r = await call('/api/agents', { headers: auth });
+    assert.ok(!r.json.agents.some((a) => a.id === pendienteId));
+    r = await call('/api/agents/enroll', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: { code: pendienteCode },
+    });
+    assert.equal(r.status, 401);
+    // Borrar lo que no existe: 404
+    assert.equal((await call(`/api/agents/${pendienteId}`, {
+      method: 'DELETE', headers: auth,
+    })).status, 404);
+
+    // Activo (Muse 2): su token deja de valer en API y MCP, sus
+    // asignaciones desaparecen y los encargos de los demás se quedan.
+    r = await call(`/api/agents/${agent2Id}`, { method: 'DELETE', headers: auth });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.deleted.status, 'activo');
+    r = await call('/api/agents/heartbeat', { method: 'POST', headers: bearer2, body: {} });
+    assert.equal(r.status, 401);
+    r = await call('/api/mcp', {
+      method: 'POST', headers: bearer2,
+      body: { jsonrpc: '2.0', id: 30, method: 'tools/list' },
+    });
+    assert.equal(r.status, 401);
+    r = await call('/api/tasks', { headers: auth });
+    const difusionTrasBorrar = r.json.tasks.find((t) => t.id === difusionId);
+    assert.deepEqual(
+      difusionTrasBorrar.assignments.map((a) => a.agentName), ['Muse 1'],
+    );
+    assert.equal(difusionTrasBorrar.assignments[0].status, 'cancelado');
+
+    // Activo con inventario y adjuntos (Muse 1, re-registrado arriba):
+    // caen su inventario/asignaciones; los encargos y adjuntos de Jon
+    // se quedan, y el encargo que él dejó a otro queda sin autor.
+    const bearer1Nuevo = {
+      Authorization: `Bearer ${token1Nuevo}`, 'Content-Type': 'application/json',
+    };
+    r = await call('/api/tasks', { headers: auth });
+    const conAdjuntosAntes = r.json.tasks.find((t) => t.id === conAdjuntosId);
+    assert.equal(conAdjuntosAntes.attachments.length, 10);
+    r = await call(`/api/agents/${agentId}`, { method: 'DELETE', headers: auth });
+    assert.equal(r.status, 200);
+    r = await call('/api/agents', { headers: auth });
+    assert.deepEqual(r.json.agents, []);
+    r = await call('/api/tasks', { headers: auth });
+    const conAdjuntosDespues = r.json.tasks.find((t) => t.id === conAdjuntosId);
+    assert.ok(conAdjuntosDespues, 'el encargo con adjuntos se queda');
+    assert.equal(conAdjuntosDespues.attachments.length, 10);
+    assert.deepEqual(conAdjuntosDespues.assignments, []);
+    const deAgenteBorrado = r.json.tasks.find((t) => t.title.includes('vídeo'));
+    assert.ok(deAgenteBorrado, 'el encargo que dejó el agente borrado se queda');
+    assert.equal(deAgenteBorrado.authorType, 'agente');
+    assert.match(deAgenteBorrado.authorLabel, /desconocido/);
+    // La foto adjunta sigue descargable con sesión del panel
+    res = await fetch(`${base}/api/tasks/${conAdjuntosId}/attachments/${fotoId}`,
+      { headers: { Cookie: session } });
+    assert.equal(res.status, 200);
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), pngBytes);
+    r = await call('/api/agents/heartbeat', {
+      method: 'POST', headers: bearer1Nuevo, body: {},
+    });
+    assert.equal(r.status, 401);
 
     // Login correcto e incorrecto, y logout
     r = await call('/api/login', {

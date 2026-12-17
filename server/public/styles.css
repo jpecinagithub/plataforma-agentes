@@ -171,7 +171,26 @@ label small { display: block; font-weight: 400; margin-top: 0.3rem; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 0.8rem; font-size: 0.9rem; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
-.card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: auto; }
+.card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: auto; align-items: center; }
+/* Papelera de la tarjeta: esquina inferior derecha */
+.btn-delete-agent {
+  margin-left: auto; flex: none;
+  width: 2.3rem; height: 2.3rem; border-radius: 0.6rem;
+  border: 1px solid var(--border); background: transparent;
+  color: var(--muted); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.btn-delete-agent:hover, .btn-delete-agent:focus-visible {
+  color: var(--rojo); border-color: var(--rojo);
+}
+.btn-danger-solid {
+  background: var(--rojo); border-color: var(--rojo);
+  color: #fff; font-weight: 700;
+}
+.btn-danger-solid:hover { border-color: var(--rojo); filter: brightness(1.08); }
+.modal-actions {
+  display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 1.2rem;
+}
 
 .empty {
   border: 2px dashed var(--border); border-radius: 1rem;

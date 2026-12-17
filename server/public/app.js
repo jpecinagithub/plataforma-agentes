@@ -291,6 +291,10 @@ function agentCard(agent) {
       <button class="btn btn-small" data-action="detail" data-id="${esc(agent.id)}">Detalle</button>
       <button class="btn btn-small" data-action="enroll-code" data-id="${esc(agent.id)}">Nuevo código de alta</button>
       ${agent.hasToken ? `<button class="btn btn-small btn-danger" data-action="revoke" data-id="${esc(agent.id)}">Revocar token</button>` : ''}
+      <button class="btn-delete-agent" type="button" data-action="delete-agent" data-id="${esc(agent.id)}"
+              title="Borrar agente" aria-label="Borrar agente ${esc(agent.name)}">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+      </button>
     </div>
   </article>`;
 }
@@ -491,6 +495,60 @@ $('createAgentForm').addEventListener('submit', async (event) => {
   }
 });
 
+// ---------- Borrar agente (papelera de la tarjeta) ----------
+let pendingDeleteAgent = null;
+
+function askDeleteAgent(agent) {
+  pendingDeleteAgent = agent;
+  const activo = agent.status === 'activo';
+  $('deleteAgentTitle').textContent = `Borrar a «${agent.name}»`;
+  $('deleteAgentText').textContent = activo
+    ? `Ojo: «${agent.name}» está activo. Si lo borras dejará de poder dar señal, `
+      + 'reportar su inventario y recoger encargos, y su credencial dejará de valer. '
+      + 'Se pierden su tarjeta, su inventario y sus asignaciones de encargos. '
+      + 'Los encargos en sí y tus adjuntos se quedan. Esto no se puede deshacer.'
+    : `Se pierden la tarjeta de «${agent.name}», su código de alta (dejará de valer), `
+      + 'su inventario y sus asignaciones de encargos. '
+      + 'Los encargos en sí y tus adjuntos se quedan. Esto no se puede deshacer.';
+  $('deleteAgentModal').hidden = false;
+  $('cancelDeleteAgentBtn').focus();
+}
+
+function closeDeleteAgent() {
+  pendingDeleteAgent = null;
+  $('deleteAgentModal').hidden = true;
+}
+
+$('cancelDeleteAgentBtn').addEventListener('click', closeDeleteAgent);
+$('deleteAgentModal').addEventListener('click', (event) => {
+  if (event.target === $('deleteAgentModal')) closeDeleteAgent();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !$('deleteAgentModal').hidden) closeDeleteAgent();
+});
+$('confirmDeleteAgentBtn').addEventListener('click', async () => {
+  const agent = pendingDeleteAgent;
+  if (!agent) return;
+  const btn = $('confirmDeleteAgentBtn');
+  btn.disabled = true;
+  try {
+    await api(`api/agents/${agent.id}`, { method: 'DELETE' });
+    closeDeleteAgent();
+    toast(`«${agent.name}» borrado.`);
+    if (state.detailId === agent.id) {
+      state.detailId = null;
+      $('detailView').hidden = true;
+      $('mapaView').hidden = false;
+    }
+    await loadAgents();
+    await loadTasks();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 document.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-action]');
   if (!button) return;
@@ -515,6 +573,8 @@ document.addEventListener('click', async (event) => {
       toast('Token revocado.');
       await loadAgents();
       if (state.detailId === id) await loadDetail(id);
+    } else if (action === 'delete-agent') {
+      if (agent) askDeleteAgent(agent);
     } else if (action === 'task-detail') {
       await loadTaskDetail(id);
     } else if (action === 'task-cancel') {
