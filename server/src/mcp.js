@@ -50,7 +50,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'ver_encargos',
-    description: 'Encargos de este agente: abiertos (pendiente, reclamado, en curso) y cerrados de la última semana. Cada uno lleva su origen: Jon o agente. Un encargo de agente no es una orden de Jon.',
+    description: 'Encargos de este agente: abiertos (pendiente, reclamado, en curso) y cerrados de la última semana. Cada uno lleva su origen (Jon o agente; un encargo de agente no es una orden de Jon) y sus adjuntos con id, nombre, tipo y tamaño. Para descargar un adjunto usa el kit: collector.py download <attachmentId> <destino>.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {

@@ -127,6 +127,24 @@ CREATE TABLE IF NOT EXISTS task_events (
 );
 CREATE INDEX IF NOT EXISTS task_events_task_idx ON task_events (task_id, created_at);
 
+-- Adjuntos de un encargo (fotos, PDF, audios… que Jon deja en el panel).
+-- El fichero vive en el volumen de adjuntos con nombre aleatorio
+-- (storage_name); aquí solo metadatos. Nada público: se sirve con sesión
+-- del panel o con el token de un agente destinatario del encargo.
+CREATE TABLE IF NOT EXISTS task_attachments (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  original_name TEXT NOT NULL,
+  storage_name TEXT NOT NULL UNIQUE,
+  mime_type TEXT NOT NULL,
+  size_bytes BIGINT NOT NULL,
+  sha256 TEXT NOT NULL,
+  uploaded_by TEXT NOT NULL DEFAULT 'jon' CHECK (uploaded_by IN ('jon', 'agente')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS task_attachments_task_idx
+  ON task_attachments (task_id, created_at);
+
 -- En BD de Fase 1 la tabla signals ya existe con el CHECK antiguo: se
 -- amplía para admitir señales de encargo. Idempotente.
 DO $$
@@ -551,9 +569,17 @@ export function createStore(pool) {
          ORDER BY lower(ag.name)`,
         [tasks.map((t) => t.id)],
       );
-      const byTask = new Map(tasks.map((t) => [t.id, { task: t, assignments: [] }]));
+      const byTask = new Map(tasks.map((t) => [t.id, { task: t, assignments: [], attachments: [] }]));
       for (const assignment of assignments) {
         byTask.get(assignment.task_id)?.assignments.push(assignment);
+      }
+      const { rows: attachments } = await pool.query(
+        `SELECT * FROM task_attachments
+         WHERE task_id = ANY($1::text[]) ORDER BY created_at ASC`,
+        [tasks.map((t) => t.id)],
+      );
+      for (const attachment of attachments) {
+        byTask.get(attachment.task_id)?.attachments.push(attachment);
       }
       return [...byTask.values()];
     },
@@ -578,7 +604,11 @@ export function createStore(pool) {
          WHERE e.task_id = $1 ORDER BY e.created_at ASC`,
         [id],
       );
-      return { task: tasks[0], assignments, events };
+      const { rows: attachments } = await pool.query(
+        'SELECT * FROM task_attachments WHERE task_id = $1 ORDER BY created_at ASC',
+        [id],
+      );
+      return { task: tasks[0], assignments, events, attachments };
     },
 
     // Encargos de un agente: abiertos siempre; cerrados solo los recientes.
@@ -599,6 +629,18 @@ export function createStore(pool) {
                   t.created_at ASC`,
         [agentId],
       );
+      if (rows.length === 0) return rows;
+      const { rows: attachments } = await pool.query(
+        `SELECT * FROM task_attachments
+         WHERE task_id = ANY($1::text[]) ORDER BY created_at ASC`,
+        [[...new Set(rows.map((r) => r.task_id))]],
+      );
+      const byTask = new Map();
+      for (const attachment of attachments) {
+        if (!byTask.has(attachment.task_id)) byTask.set(attachment.task_id, []);
+        byTask.get(attachment.task_id).push(attachment);
+      }
+      for (const row of rows) row.attachments = byTask.get(row.task_id) || [];
       return rows;
     },
 
@@ -682,6 +724,55 @@ export function createStore(pool) {
         );
         return { assignment: rows[0] };
       });
+    },
+
+    // ---------- Adjuntos de encargos ----------
+
+    async attachmentStats(taskId) {
+      const { rows } = await pool.query(
+        `SELECT count(*)::int AS count,
+                COALESCE(sum(size_bytes), 0)::bigint AS total_bytes,
+                EXISTS (SELECT 1 FROM tasks WHERE id = $1) AS task_exists
+         FROM task_attachments WHERE task_id = $1`,
+        [taskId],
+      );
+      return {
+        count: rows[0].count,
+        totalBytes: Number(rows[0].total_bytes),
+        taskExists: rows[0].task_exists === true,
+      };
+    },
+
+    async addAttachment({ id, taskId, originalName, storageName, mimeType, sizeBytes, sha256, uploadedBy }) {
+      const { rows } = await pool.query(
+        `INSERT INTO task_attachments
+           (id, task_id, original_name, storage_name, mime_type, size_bytes, sha256, uploaded_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+        [id, taskId, originalName, storageName, mimeType, sizeBytes, sha256, uploadedBy],
+      );
+      await pool.query("UPDATE tasks SET updated_at = now() WHERE id = $1", [taskId]);
+      return rows[0];
+    },
+
+    // Adjunto para el panel (con sesión): debe pertenecer a ese encargo.
+    async getAttachment(taskId, attachmentId) {
+      const { rows } = await pool.query(
+        'SELECT * FROM task_attachments WHERE id = $1 AND task_id = $2',
+        [attachmentId, taskId],
+      );
+      return rows[0] || null;
+    },
+
+    // Adjunto para un agente: solo si el encargo está asignado a él.
+    // Si no, null (404: para él no existe, como el resto de aislamiento).
+    async getAttachmentForAgent(attachmentId, agentId) {
+      const { rows } = await pool.query(
+        `SELECT att.* FROM task_attachments att
+         JOIN task_assignments ta ON ta.task_id = att.task_id
+         WHERE att.id = $1 AND ta.agent_id = $2`,
+        [attachmentId, agentId],
+      );
+      return rows[0] || null;
     },
 
     // Cancelación desde el panel (Jon): una asignación o todas las abiertas

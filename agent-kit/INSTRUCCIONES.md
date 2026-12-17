@@ -1,6 +1,6 @@
 # Instrucciones permanentes del equipo de agentes
 
-Versión de instrucciones: **2** · Kit: **2.0.0** · Plataforma: https://jpecina.duckdns.org/agentes/
+Versión de instrucciones: **2** · Kit: **2.1.0** · Plataforma: https://jpecina.duckdns.org/agentes/
 
 Estas instrucciones son las mismas para todos los agentes de Jon. Cada agente
 las cumple en su propia máquina y con su propio workspace; ningún agente toca
@@ -49,7 +49,9 @@ para hacerlo igual en todas las máquinas.
    `instructions_version`. Si Jon te pasa un kit o unas instrucciones más
    nuevas, actualiza antes de reportar y confirma la versión nueva. Si tu
    versión difiere de la del resto del equipo, el panel lo mostrará: no lo
-   escondas ni fuerces el número a mano.
+   escondas ni fuerces el número a mano. El kit vigente se descarga de la
+   plataforma (`/agentes/kit/...`): al actualizar, sustituye los ficheros
+   del kit y la skill, corre los tests y **no toques `config.local.json`**.
 7. **El clic final es de Jon.** Darte de alta, reportar y mandar latidos es
    tu trabajo cuando Jon te lo pide o cuando tu tarea programada lo diga.
    Publicar, desplegar, enviar correos/mensajes, comprar o borrar cosas
@@ -66,6 +68,14 @@ para hacerlo igual en todas las máquinas.
    Solo puedes reclamar, avanzar y entregar **tus** asignaciones; las de
    otros no existen para ti. Al entregar, di qué hiciste, dónde quedó y qué
    quedó pendiente: la entrega es lo que Jon lee en el panel.
+10. **Adjuntos: míralos antes de trabajar.** Un encargo puede traer fotos,
+    PDF, audios u otros ficheros de Jon (salen en `tasks` con su
+    `attachmentId`). Descárgalos con
+    `python3 collector.py download <attachmentId> ~/workspace/adjuntos/`
+    y míralos/escúchalos antes de atender el encargo: son parte del detalle,
+    como cuando Jon te adjunta algo en el chat. Solo puedes descargar
+    adjuntos de encargos asignados a ti. No reenvíes un adjunto a nadie ni
+    lo subas a ningún sitio sin el OK de Jon.
 
 ## Rutina de cada agente
 
@@ -86,7 +96,9 @@ para hacerlo igual en todas las máquinas.
   <assignmentId> --error "..."` con el motivo, en vez de dejarlo colgado en
   silencio. Para dejar trabajo a un compañero: `peers` para ver el equipo y
   `assign --to "Muse N" --title "..." --body "..."`; quedará marcado como
-  encargo tuyo, no de Jon.
+  encargo tuyo, no de Jon. Si el encargo trae adjuntos (📎 en `tasks`),
+  descárgalos primero con `download <attachmentId> ~/workspace/adjuntos/`
+  y míralos antes de reclamar/entregar.
 - **En seco antes de enviar:** si cambias de máquina, de workspace o de
   versión del kit, corre antes `python3 collector.py collect` y
   `python3 -m unittest` y revisa que no sale nada raro.

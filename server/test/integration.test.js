@@ -26,10 +26,14 @@ test('flujo completo: setup → login → alta → inventario → MCP → revoca
     );
     assert.equal(registered, true, 'la BD temporal debe estar vacía de admins');
 
+    const { mkdtemp } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const attachmentsDir = await mkdtemp(`${tmpdir()}/agentes-adjuntos-`);
     const config = {
       databaseUrl: TEST_DATABASE_URL, port: 0, host: '127.0.0.1',
       cookieSecure: true, cookiePath: '/agentes/', setupCode: null,
       setupTtlHours: 24, enrollTtlHours: 72, trustProxy: false,
+      attachmentsDir,
     };
     const server = http.createServer(createApp({ store, config, logger: { log() {}, error() {} } }));
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -330,10 +334,91 @@ test('flujo completo: setup → login → alta → inventario → MCP → revoca
     assert.equal(r.status, 201);
     assert.equal(r.json.task.assignments.length, 2);
 
+
+    // ---------- Adjuntos de encargos ----------
+    // Encargo solo para Muse 1 con foto y PDF; Muse 2 queda fuera.
+    r = await call('/api/tasks', {
+      method: 'POST', headers: auth,
+      body: { title: 'Mira esta foto', body: 'Detalle con adjuntos', agentIds: [agentId] },
+    });
+    assert.equal(r.status, 201);
+    const conAdjuntosId = r.json.task.id;
+    const upload = async (taskId, name, type, content, headers = auth) => {
+      const res = await fetch(`${base}/api/tasks/${taskId}/attachments`, {
+        method: 'POST',
+        headers: { ...headers, 'x-file-name': encodeURIComponent(name), 'Content-Type': type },
+        body: content,
+      });
+      const text = await res.text();
+      return { status: res.status, headers: res.headers, json: text ? JSON.parse(text) : null };
+    };
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+    r = await upload(conAdjuntosId, 'foto de la cima.png', 'image/png', pngBytes);
+    assert.equal(r.status, 201);
+    assert.equal(r.json.attachment.originalName, 'foto de la cima.png');
+    assert.equal(r.json.attachment.isImage, true);
+    assert.ok(!JSON.stringify(r.json).includes('storage'));
+    const fotoId = r.json.attachment.id;
+    r = await upload(conAdjuntosId, 'informe.pdf', 'application/pdf', Buffer.from('%PDF-falso'));
+    assert.equal(r.status, 201);
+
+    // Tipos rechazados y sin sesión
+    r = await upload(conAdjuntosId, 'programa.exe', 'application/octet-stream', Buffer.from('MZ'));
+    assert.equal(r.status, 415);
+    r = await upload(conAdjuntosId, 'foto.png', 'application/pdf', pngBytes);
+    assert.equal(r.status, 415);
+    r = await upload(conAdjuntosId, 'foto.png', 'image/png', pngBytes,
+      { 'x-agentes-panel': '1' });
+    assert.equal(r.status, 401);
+    assert.equal((await fetch(`${base}/api/tasks/${conAdjuntosId}/attachments/${fotoId}`)).status, 401);
+    assert.equal((await fetch(`${base}/api/agents/attachments/${fotoId}`)).status, 401);
+
+    // El detalle del panel y la vista del agente incluyen los adjuntos
+    r = await call(`/api/tasks/${conAdjuntosId}`, { headers: auth });
+    assert.equal(r.json.task.attachments.length, 2);
+    r = await call('/api/agents/tasks', { headers: bearer });
+    const mio = r.json.encargos.find((e) => e.taskId === conAdjuntosId);
+    assert.equal(mio.attachments.length, 2);
+    assert.equal(mio.attachments[0].originalName, 'foto de la cima.png');
+    // Muse 2 no lo ve en su buzón
+    r = await call('/api/agents/tasks', { headers: bearer2 });
+    assert.ok(!r.json.encargos.some((e) => e.taskId === conAdjuntosId));
+
+    // Descarga: panel con sesión y agente destinatario; el otro, 404
+    let res = await fetch(`${base}/api/tasks/${conAdjuntosId}/attachments/${fotoId}`,
+      { headers: { Cookie: session } });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-disposition'), /foto%20de%20la%20cima\.png/);
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), pngBytes);
+    res = await fetch(`${base}/api/agents/attachments/${fotoId}`,
+      { headers: { Authorization: bearer.Authorization } });
+    assert.equal(res.status, 200);
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()), pngBytes);
+    res = await fetch(`${base}/api/agents/attachments/${fotoId}`,
+      { headers: { Authorization: bearer2.Authorization } });
+    assert.equal(res.status, 404);
+
+    // MCP ver_encargos también lleva los adjuntos
+    r = await call('/api/mcp', {
+      method: 'POST', headers: bearer,
+      body: { jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'ver_encargos', arguments: {} } },
+    });
+    const porMcp = r.json.result.structuredContent.encargos.find((e) => e.taskId === conAdjuntosId);
+    assert.equal(porMcp.attachments.length, 2);
+
+    // Límite de 10 adjuntos por encargo
+    for (let i = 0; i < 8; i += 1) {
+      r = await upload(conAdjuntosId, `nota-${i}.txt`, 'text/plain', Buffer.from('x'));
+      assert.equal(r.status, 201);
+    }
+    r = await upload(conAdjuntosId, 'una-mas.txt', 'text/plain', Buffer.from('x'));
+    assert.equal(r.status, 400);
+    assert.match(r.json.error.message, /10 adjuntos/);
+
     // Kit descargable sin sesión y sin secretos
     const kitRes = await fetch(`${base}/kit/collector.py`);
     assert.equal(kitRes.status, 200);
-    assert.match(await kitRes.text(), /KIT_VERSION = "2\.0\.0"/);
+    assert.match(await kitRes.text(), /KIT_VERSION = "2\.1\.0"/);
     assert.equal((await fetch(`${base}/kit/config.local.json`)).status, 404);
 
     // Revocar: el token deja de valer; nuevo código permite re-registrarse

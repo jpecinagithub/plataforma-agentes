@@ -15,7 +15,8 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
 COPY --chown=node:node src ./src
 COPY --chown=node:node public ./public
 COPY --chown=node:node kit ./kit
-RUN chmod -R a+rX /app
+RUN mkdir -p /app/data/attachments && chown -R node:node /app/data \
+    && chmod -R a+rX /app
 
 USER node
 EXPOSE 3940

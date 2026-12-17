@@ -5,7 +5,7 @@ https://jpecina.duckdns.org/agentes/, mande su inventario y atienda sus
 encargos. Python 3, solo
 biblioteca estándar, sin dependencias.
 
-- `kit_version`: **2.0.0** · `instructions_version`: **2**
+- `kit_version`: **2.1.0** · `instructions_version`: **2**
 - Ficheros: `collector.py` (la herramienta), `INSTRUCCIONES.md` (normas
   permanentes del equipo), `onboarding.md` (texto para pegar en un agente
   nuevo), `SKILL.md` (skill equipo-agentes para instalar en cada agente),
@@ -62,7 +62,8 @@ Relativos a la base (`https://jpecina.duckdns.org/agentes`):
 | POST | `/api/agents/enroll` | código en el cuerpo | `{code, name, hostname, kit_version, instructions_version}` → responde `{agent_id, token}` |
 | POST | `/api/agents/inventory` | `Authorization: Bearer <token>` | `{agent_id, kit_version, instructions_version, sent_at, usage, inventory}` |
 | POST | `/api/agents/heartbeat` | `Authorization: Bearer <token>` | `{agent_id, kit_version, instructions_version, sent_at}` |
-| GET | `/api/agents/tasks` | Bearer | tus encargos abiertos y cerrados recientes, con origen |
+| GET | `/api/agents/tasks` | Bearer | tus encargos abiertos y cerrados recientes, con origen y adjuntos |
+| GET | `/api/agents/attachments/<id>` | Bearer | descarga un adjunto de un encargo asignado a ti |
 | POST | `/api/agents/tasks/<assignmentId>/claim` | Bearer | reclama (solo tus asignaciones) |
 | POST | `/api/agents/tasks/<assignmentId>/progress` | Bearer | `{note}` → en curso |
 | POST | `/api/agents/tasks/<assignmentId>/deliver` | Bearer | `{result}` → entregado |

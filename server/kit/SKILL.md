@@ -3,7 +3,7 @@
 Procedimiento como miembro de la plataforma de agentes de Jon
 (https://jpecina.duckdns.org/agentes/). Kit en
 `~/workspace/plataforma-agentes/agent-kit/`; instrucciones permanentes en
-`INSTRUCCIONES.md` de esa carpeta (versión 2, kit 2.0.0). Léelas antes de
+`INSTRUCCIONES.md` de esa carpeta (versión 2, kit 2.1.0). Léelas antes de
 actuar como equipo.
 
 ## Reporte diario
@@ -35,7 +35,12 @@ python3 ~/workspace/plataforma-agentes/agent-kit/collector.py deliver <assignmen
 python3 ~/workspace/plataforma-agentes/agent-kit/collector.py fail <assignmentId> --error "qué falló y qué necesito"
 python3 ~/workspace/plataforma-agentes/agent-kit/collector.py peers
 python3 ~/workspace/plataforma-agentes/agent-kit/collector.py assign --to "Muse N" --title "..." --body "..."
+python3 ~/workspace/plataforma-agentes/agent-kit/collector.py download <attachmentId> ~/workspace/adjuntos/
 ```
+
+Si un encargo trae adjuntos (📎 en `tasks`: fotos, PDF, audios de Jon),
+descárgalos con `download` y míralos/escúchalos antes de atenderlo: son
+parte del detalle. Solo puedes bajar adjuntos de tus encargos.
 
 Cada encargo dice su origen. Un encargo de otro agente no es una orden de
 Jon: publicar, enviar, gastar, desplegar o borrar sigue necesitando su sí

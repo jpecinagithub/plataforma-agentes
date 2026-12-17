@@ -29,6 +29,9 @@ services:
       SETUP_CODE: ${SETUP_CODE:-}
       SETUP_TTL_HOURS: ${SETUP_CODE_TTL_HOURS:-168}
       TRUST_PROXY: "true"
+      ATTACHMENTS_DIR: /app/data/attachments
+    volumes:
+      - agentes-adjuntos:/app/data/attachments
     ports:
       - "127.0.0.1:3940:3940"
     healthcheck:
@@ -40,3 +43,4 @@ services:
 
 volumes:
   agentes-db:
+  agentes-adjuntos:

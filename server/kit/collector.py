@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kit del agente v2 para la plataforma de agentes de Jon.
+"""Kit del agente v2.1 para la plataforma de agentes de Jon.
 
 Solo biblioteca estándar de Python 3. Subcomandos:
 
@@ -22,6 +22,8 @@ Solo biblioteca estándar de Python 3. Subcomandos:
   peers      Directorio de agentes activos del equipo.
   assign     Deja un encargo a otro agente (--to "Muse 2"). Queda
              marcado como encargo de agente, no como orden de Jon.
+  download   Descarga un adjunto de uno de tus encargos por su
+             attachmentId (sale en tasks) a un fichero o carpeta.
 
 Plataforma: https://jpecina.duckdns.org/agentes/
 Endpoints (relativos a base_url): /api/agents/enroll, /api/agents/inventory,
@@ -52,7 +54,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-KIT_VERSION = "2.0.0"
+KIT_VERSION = "2.1.0"
 INSTRUCTIONS_VERSION = 2
 SCHEMA_VERSION = 1
 DEFAULT_BASE_URL = "https://jpecina.duckdns.org/agentes"
@@ -238,6 +240,41 @@ def http_get_json(url, token=None, timeout=HTTP_TIMEOUT_S):
         except ValueError:
             parsed = None
     return status, parsed
+
+
+def http_download(url, dest, token=None, timeout=120.0):
+    """GET binario con Bearer a un fichero; devuelve (status, bytes)."""
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("User-Agent", f"agent-kit/{KIT_VERSION}")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    secrets = (token,) if token else ()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = resp.status
+            disposition = resp.headers.get("Content-Disposition", "")
+            written = 0
+            with open(dest, "wb") as out:
+                while True:
+                    chunk = resp.read(262144)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    written += len(chunk)
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = exc.read(2048).decode("utf-8", "replace").strip()
+        except Exception:
+            detail = ""
+        msg = f"HTTP {exc.code} en {url}"
+        if detail:
+            msg += f": {scrub(detail[:500], *secrets)}"
+        raise HttpError(msg) from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise HttpError(
+            f"Sin conexión con {url}: {scrub(reason, *secrets)}") from None
+    return status, written, disposition
 
 
 # --------------------------------------------------------------------------
@@ -1065,6 +1102,11 @@ def cmd_tasks(args):
             print(f"  Entrega: {e['resultText']}")
         if e.get("errorText"):
             print(f"  Fallo: {e['errorText']}")
+        for att in e.get("attachments") or []:
+            print(f"  📎 {att['originalName']} ({att['sizeBytes']} bytes, "
+                  f"{att['mimeType']}) attachmentId: {att['id']}")
+            print(f"     Descargar: collector.py download {att['id']} "
+                  f"~/workspace/adjuntos/")
     if abiertos:
         print("\nPara atender uno: collector.py claim <assignmentId>, "
               "progress <assignmentId> --note \"...\", "
@@ -1146,6 +1188,42 @@ def cmd_assign(args):
     return 0
 
 
+def cmd_download(args):
+    base_url, config = _base_and_config(args)
+    dest = Path(args.dest).expanduser()
+    # Si el destino es una carpeta (o termina en /), el nombre lo pone el
+    # servidor en Content-Disposition; si no, se usa el destino tal cual.
+    to_dir = dest.is_dir() or args.dest.endswith("/")
+    if to_dir:
+        dest.mkdir(parents=True, exist_ok=True)
+        tmp = dest / f".descarga-{args.attachment_id}.tmp"
+    else:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dest.with_name(dest.name + ".tmp")
+    try:
+        _status, written, disposition = http_download(
+            f"{base_url}/api/agents/attachments/{args.attachment_id}",
+            tmp, token=config["token"], timeout=max(args.timeout, 120.0))
+    except HttpError as exc:
+        tmp.unlink(missing_ok=True)
+        raise SystemExit(f"Adjunto no descargado: {scrub(exc, config['token'])}")
+    if to_dir:
+        name = None
+        match = re.search(r"filename\*=UTF-8''([^;]+)", disposition or "")
+        if match:
+            from urllib.parse import unquote
+            name = Path(unquote(match.group(1))).name
+        if not name:
+            match = re.search(r'filename="([^"]+)"', disposition or "")
+            name = Path(match.group(1)).name if match else args.attachment_id
+        final = dest / name
+    else:
+        final = dest
+    tmp.replace(final)
+    print(f"Adjunto descargado: {final} ({written} bytes).")
+    return 0
+
+
 def _add_usage_args(parser):
     parser.add_argument(
         "--usage-percent", type=float, default=None,
@@ -1165,7 +1243,7 @@ def _add_usage_args(parser):
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="collector.py",
-        description="Kit del agente v2: inventario y reporte a la "
+        description="Kit del agente v2.1: inventario y reporte a la "
                     "plataforma de agentes de Jon.")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--workspace", default=None,
@@ -1269,6 +1347,16 @@ def build_parser():
     p_assign.add_argument("--due", default=None,
                           help="Plazo en ISO 8601.")
     p_assign.set_defaults(func=cmd_assign)
+
+    p_download = sub.add_parser(
+        "download", parents=[common],
+        help="Descarga un adjunto de uno de tus encargos "
+             "(attachmentId de tasks) a un fichero o carpeta.")
+    p_download.add_argument("attachment_id")
+    p_download.add_argument(
+        "dest", help="Fichero destino, o carpeta (terminada en /) "
+                     "para guardar con el nombre original.")
+    p_download.set_defaults(func=cmd_download)
     return parser
 
 

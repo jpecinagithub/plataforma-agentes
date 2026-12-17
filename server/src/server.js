@@ -35,7 +35,7 @@ if (config.setupCode) {
 
 const server = http.createServer(createApp({ store, config }));
 server.headersTimeout = 30_000;
-server.requestTimeout = 60_000;
+server.requestTimeout = 180_000; // adjuntos de hasta 20 MB
 
 server.listen(config.port, config.host, () => {
   console.log(`plataforma-agentes escuchando en http://${config.host}:${config.port} (tras nginx: /agentes/)`);

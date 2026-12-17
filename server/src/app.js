@@ -1,6 +1,10 @@
 // Aplicación HTTP sin framework: rutas del panel, API de agentes y MCP.
 // Recibe las rutas SIN el prefijo /agentes/ (nginx lo retira al pasarlas).
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdir, unlink, stat } from 'node:fs/promises';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -17,7 +21,12 @@ import {
 } from './validation.js';
 import {
   agentView, agentDetailView, taskView, taskDetailView, agentTaskView, assignmentView,
+  attachmentView,
 } from './views.js';
+import {
+  MAX_ATTACHMENTS_PER_TASK, MAX_ATTACHMENT_BYTES, MAX_TASK_ATTACHMENT_BYTES,
+  sanitizeFilename, validateAttachmentType, contentDisposition, isImageAttachment,
+} from './attachments.js';
 import { createMcpHandler } from './mcp.js';
 import { semaphore } from './semaphore.js';
 
@@ -56,13 +65,13 @@ class HttpError extends Error {
 
 function securityHeaders(res) {
   res.setHeader('Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-    + "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
+    + "media-src 'self' blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
     + "form-action 'self'; frame-ancestors 'none'");
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
 }
 
@@ -111,6 +120,96 @@ export function createApp({ store, config, logger = console }) {
   const loginLimiter = new RateLimiter({ limit: 10, windowMs: 15 * 60 * 1000 });
   const setupLimiter = new RateLimiter({ limit: 10, windowMs: 15 * 60 * 1000 });
   const enrollLimiter = new RateLimiter({ limit: 20, windowMs: 15 * 60 * 1000 });
+  const uploadLimiter = new RateLimiter({ limit: 120, windowMs: 15 * 60 * 1000 });
+  const attachmentsDir = config.attachmentsDir
+    || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'attachments');
+
+  // Sube un adjunto en crudo (un fichero por petición) a un encargo.
+  // Se escribe en el volumen con nombre aleatorio mientras se calcula su
+  // hash; si supera el límite o la BD falla, el fichero se borra.
+  async function uploadAttachment(req, taskId) {
+    const rawName = req.headers['x-file-name'];
+    if (!rawName || typeof rawName !== 'string') {
+      throw new HttpError(400, 'falta_nombre', 'Falta el nombre del fichero adjunto.');
+    }
+    const originalName = sanitizeFilename(rawName);
+    const type = validateAttachmentType(originalName, req.headers['content-type']);
+    if (type.error) throw new HttpError(415, type.error, type.message);
+    const stats = await store.attachmentStats(taskId);
+    if (!stats.taskExists) {
+      throw new HttpError(404, 'encargo_no_encontrado', 'Ese encargo no existe.');
+    }
+    if (stats.count >= MAX_ATTACHMENTS_PER_TASK) {
+      throw new HttpError(400, 'demasiados_adjuntos',
+        `Un encargo admite como máximo ${MAX_ATTACHMENTS_PER_TASK} adjuntos.`);
+    }
+    const declared = Number(req.headers['content-length']);
+    if (Number.isFinite(declared) && declared > MAX_ATTACHMENT_BYTES) {
+      throw new HttpError(413, 'adjunto_demasiado_grande',
+        `«${originalName}» supera el límite de 20 MB por fichero.`);
+    }
+    if (Number.isFinite(declared)
+        && stats.totalBytes + declared > MAX_TASK_ATTACHMENT_BYTES) {
+      throw new HttpError(413, 'adjunto_demasiado_grande',
+        'Los adjuntos de un encargo suman como máximo 100 MB.');
+    }
+    await mkdir(attachmentsDir, { recursive: true });
+    const id = randomUUID();
+    const storageName = `${id}.${type.extension}`;
+    const filePath = path.join(attachmentsDir, storageName);
+    const hash = createHash('sha256');
+    let size = 0;
+    const counter = new Transform({
+      transform(chunk, _encoding, callback) {
+        size += chunk.length;
+        if (size > MAX_ATTACHMENT_BYTES) {
+          callback(new HttpError(413, 'adjunto_demasiado_grande',
+            `«${originalName}» supera el límite de 20 MB por fichero.`));
+          return;
+        }
+        hash.update(chunk);
+        callback(null, chunk);
+      },
+    });
+    try {
+      await pipeline(req, counter, createWriteStream(filePath, { flags: 'wx', mode: 0o600 }));
+      if (size === 0) {
+        throw new HttpError(400, 'adjunto_vacio', `«${originalName}» está vacío.`);
+      }
+      if (stats.totalBytes + size > MAX_TASK_ATTACHMENT_BYTES) {
+        throw new HttpError(413, 'adjunto_demasiado_grande',
+          'Los adjuntos de un encargo suman como máximo 100 MB.');
+      }
+      return await store.addAttachment({
+        id, taskId, originalName, storageName,
+        mimeType: type.mimeType, sizeBytes: size,
+        sha256: hash.digest('hex'), uploadedBy: 'jon',
+      });
+    } catch (err) {
+      await unlink(filePath).catch(() => {});
+      throw err;
+    }
+  }
+
+  async function sendAttachment(req, res, row) {
+    const filePath = path.join(attachmentsDir, path.basename(row.storage_name));
+    let info;
+    try {
+      info = await stat(filePath);
+    } catch {
+      throw new HttpError(404, 'adjunto_no_encontrado',
+        'Ese adjunto ya no está en el almacén.');
+    }
+    const inline = isImageAttachment(row) || row.mime_type === 'application/pdf';
+    res.writeHead(200, {
+      'Content-Type': row.mime_type,
+      'Content-Length': info.size,
+      'Content-Disposition': contentDisposition(row.original_name, inline),
+      'Cache-Control': 'private, no-store',
+    });
+    if (req.method === 'HEAD') { res.end(); return; }
+    await pipeline(createReadStream(filePath), res);
+  }
   // Encargo creado por un agente: resuelve nombres, prohíbe encargarse a
   // uno mismo y marca el autor como agente (nunca como Jon).
   async function createAgentTask(agent, body) {
@@ -433,7 +532,7 @@ export function createApp({ store, config, logger = console }) {
         await requireAdmin(req);
         const rows = await store.listTasks();
         sendJson(req, res, 200, {
-          tasks: rows.map(({ task, assignments }) => taskView(task, assignments)),
+          tasks: rows.map(({ task, assignments, attachments }) => taskView(task, assignments, attachments)),
           generatedAt: new Date().toISOString(),
         });
       },
@@ -488,6 +587,30 @@ export function createApp({ store, config, logger = console }) {
       },
     },
 
+    {
+      method: 'POST',
+      pattern: /^\/api\/tasks\/([0-9a-fA-F-]{36})\/attachments$/,
+      handler: async (req, res, [taskId]) => {
+        requirePanelHeader(req);
+        const admin = await requireAdmin(req);
+        checkRateLimit(uploadLimiter, `upload:${admin.id}`);
+        const row = await uploadAttachment(req, taskId);
+        sendJson(req, res, 201, { attachment: attachmentView(row) });
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/tasks\/([0-9a-fA-F-]{36})\/attachments\/([0-9a-fA-F-]{36})$/,
+      handler: async (req, res, [taskId, attachmentId]) => {
+        await requireAdmin(req);
+        const row = await store.getAttachment(taskId, attachmentId);
+        if (!row) {
+          throw new HttpError(404, 'adjunto_no_encontrado', 'Ese adjunto no existe.');
+        }
+        await sendAttachment(req, res, row);
+      },
+    },
+
     // ---------- Encargos (agente, Bearer) ----------
     {
       method: 'GET', pattern: /^\/api\/agents\/tasks$/,
@@ -495,6 +618,19 @@ export function createApp({ store, config, logger = console }) {
         const agent = await requireAgent(req);
         const rows = await store.listAgentTasks(agent.id);
         sendJson(req, res, 200, { encargos: rows.map(agentTaskView) });
+      },
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/agents\/attachments\/([0-9a-fA-F-]{36})$/,
+      handler: async (req, res, [attachmentId]) => {
+        const agent = await requireAgent(req);
+        const row = await store.getAttachmentForAgent(attachmentId, agent.id);
+        if (!row) {
+          throw new HttpError(404, 'adjunto_no_encontrado',
+            'Ese adjunto no existe o no es de un encargo tuyo.');
+        }
+        await sendAttachment(req, res, row);
       },
     },
     {

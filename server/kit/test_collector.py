@@ -83,7 +83,7 @@ class WorkspaceFixture(unittest.TestCase):
 class InventoryTests(WorkspaceFixture):
     def test_structure_and_versions(self):
         inv = self.inventory()
-        self.assertEqual(inv["kit_version"], "2.0.0")
+        self.assertEqual(inv["kit_version"], "2.1.0")
         self.assertEqual(inv["instructions_version"], 2)
         self.assertTrue(inv["hostname"])
         for key in ("os", "cpu", "memory", "disk", "software",
@@ -236,7 +236,7 @@ class TaskCommandTests(WorkspaceFixture):
                     timeout=5.0, json=False, assignment_id="asig-1",
                     note=None, result=None, result_file=None, error=None,
                     to=None, title=None, body=None, priority="normal",
-                    due=None)
+                    due=None, attachment_id="att-1", dest=None)
         base.update(over)
         return type("Args", (), base)()
 
@@ -288,6 +288,43 @@ class TaskCommandTests(WorkspaceFixture):
         self.assertEqual(payloads[1], {"note": "voy"})
         self.assertEqual(payloads[2], {"result": "hecho"})
         self.assertEqual(payloads[3], {"error": "no pude"})
+        self.assertNotIn("TOKEN-FALSO-123", out.getvalue())
+
+    def test_tasks_shows_attachments_with_download_hint(self):
+        encargos = {"encargos": [{
+            "assignmentId": "asig-1", "title": "Mira la foto", "body": "",
+            "authorLabel": "Jon", "priority": "normal", "dueAt": None,
+            "status": "pendiente", "progressNote": None,
+            "resultText": None, "errorText": None,
+            "attachments": [{
+                "id": "att-1", "originalName": "cima.jpg",
+                "mimeType": "image/jpeg", "sizeBytes": 1234}]}]}
+        with mock.patch.object(collector, "http_get_json",
+                               return_value=(200, encargos)):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                collector.cmd_tasks(self._args(config=self._config()))
+        printed = out.getvalue()
+        self.assertIn("cima.jpg", printed)
+        self.assertIn("download att-1", printed)
+        self.assertNotIn("TOKEN-FALSO-123", printed)
+
+    def test_download_to_folder_uses_original_name(self):
+        dest_dir = Path(self.tmp.name) / "adjuntos"
+        def fake_download(url, dest, token=None, timeout=120.0):
+            Path(dest).write_bytes(b"contenido")
+            return 200, 9, "inline; filename*=UTF-8''foto%20cima.jpg"
+        with mock.patch.object(collector, "http_download",
+                               side_effect=fake_download) as dl:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                collector.cmd_download(self._args(
+                    config=self._config(), dest=str(dest_dir) + "/"))
+        self.assertTrue(dl.call_args[0][0].endswith(
+            "/api/agents/attachments/att-1"))
+        self.assertEqual(dl.call_args[1]["token"], "TOKEN-FALSO-123")
+        final = dest_dir / "foto cima.jpg"
+        self.assertEqual(final.read_bytes(), b"contenido")
         self.assertNotIn("TOKEN-FALSO-123", out.getvalue())
 
     def test_assign_marks_agent_author(self):

@@ -31,5 +31,8 @@ export function loadConfig(env = process.env) {
     setupTtlHours: intEnv(env.SETUP_TTL_HOURS, 24, { min: 1, max: 24 * 30 }),
     enrollTtlHours: intEnv(env.ENROLL_TTL_HOURS, 72, { min: 1, max: 24 * 30 }),
     trustProxy: boolEnv(env.TRUST_PROXY, true),
+    // Volumen persistente con los adjuntos de encargos. En Docker es
+    // /app/data/attachments (volumen agentes-adjuntos); en local, ./data.
+    attachmentsDir: env.ATTACHMENTS_DIR || null,
   };
 }

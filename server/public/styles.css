@@ -276,3 +276,63 @@ label.check input { width: auto; margin: 0; }
 }
 .modal-wide { max-width: 760px; max-height: 92vh; overflow: auto; }
 .modal-wide textarea { font-size: 0.88rem; }
+
+/* Caja de detalle del encargo: adjuntos y dictado, como un chat */
+.composer { margin-bottom: 1rem; }
+.composer label { font-weight: 700; font-size: 0.92rem; }
+.composer.dragging textarea { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.composer-bar { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.45rem; flex-wrap: wrap; }
+.icon-btn {
+  width: 2.4rem; height: 2.4rem; border-radius: 999px; flex: none;
+  border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--text); font-size: 1.35rem; line-height: 1; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.icon-btn:hover { border-color: var(--accent); color: var(--accent); }
+.icon-btn.recording { background: var(--rojo); border-color: var(--rojo); color: #fff; animation: mic-pulse 1.2s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { opacity: 0.65; } }
+.composer-hint { font-size: 0.8rem; margin-left: auto; }
+.attachment-preview { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.6rem; }
+.attachment-chip {
+  display: flex; align-items: center; gap: 0.55rem; max-width: 100%;
+  border: 1px solid var(--border); border-radius: 0.7rem;
+  background: var(--surface-2); padding: 0.4rem 0.55rem; font-size: 0.85rem;
+}
+.attachment-chip img { width: 44px; height: 44px; object-fit: cover; border-radius: 0.45rem; }
+.attachment-chip .file-icon { font-size: 1.3rem; }
+.attachment-chip .file-meta { min-width: 0; }
+.attachment-chip .file-name { font-weight: 700; overflow-wrap: anywhere; }
+.attachment-chip .file-size { color: var(--muted); font-size: 0.78rem; }
+.attachment-chip button {
+  border: none; background: none; color: var(--rojo); cursor: pointer;
+  font-size: 1.05rem; padding: 0.15rem 0.3rem;
+}
+.task-attachments { display: flex; flex-wrap: wrap; gap: 0.7rem; margin-top: 0.7rem; }
+.task-attachment {
+  display: flex; align-items: center; gap: 0.6rem; text-decoration: none;
+  color: var(--text); border: 1px solid var(--border); border-radius: 0.7rem;
+  background: var(--surface-2); padding: 0.45rem 0.65rem; font-size: 0.88rem;
+}
+.task-attachment:hover { border-color: var(--accent); }
+.task-attachment img { width: 64px; height: 64px; object-fit: cover; border-radius: 0.5rem; }
+.task-attachment .file-icon { font-size: 1.6rem; }
+.kit-outdated { color: var(--ambar); font-weight: 700; }
+
+/* Inventario comparado: programa + 5 agentes sin scroll en escritorio */
+.compare-table { table-layout: fixed; width: 100%; }
+.compare-table th, .compare-table td {
+  padding: 0.5rem 0.55rem; overflow: hidden; text-overflow: ellipsis;
+}
+.compare-table thead th { white-space: nowrap; }
+.compare-table td.si { white-space: nowrap; }
+.compare-table td .version {
+  display: block; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; max-width: 100%;
+}
+.software-name { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.software-name strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.software-icon { width: 26px; height: 26px; flex: none; border-radius: 6px; }
+.software-cell .list-kind { margin-left: 34px; }
+@media (max-width: 760px) {
+  .compare-table { min-width: 640px; }
+}

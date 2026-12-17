@@ -1,6 +1,7 @@
 // Cómo se presenta un agente al panel. Nunca salen hashes de token ni de
 // códigos de alta: solo si existen y cuándo caduca el código pendiente.
 import { semaphore } from './semaphore.js';
+import { isImageAttachment } from './attachments.js';
 
 function iso(value) {
   if (value === null || value === undefined) return null;
@@ -61,7 +62,24 @@ export function assignmentView(row) {
   };
 }
 
-export function taskView(task, assignments = []) {
+export function attachmentView(row) {
+  return {
+    id: row.id,
+    taskId: row.task_id,
+    originalName: row.original_name,
+    mimeType: row.mime_type,
+    sizeBytes: Number(row.size_bytes),
+    sha256: row.sha256,
+    isImage: isImageAttachment(row),
+    uploadedBy: row.uploaded_by,
+    createdAt: iso(row.created_at),
+    // Ruta relativa a la base del panel/API (sin prefijo /agentes).
+    downloadPath: `/api/tasks/${row.task_id}/attachments/${row.id}`,
+    agentDownloadPath: `/api/agents/attachments/${row.id}`,
+  };
+}
+
+export function taskView(task, assignments = [], attachments = []) {
   return {
     id: task.id,
     title: task.title,
@@ -78,12 +96,13 @@ export function taskView(task, assignments = []) {
     createdAt: iso(task.created_at),
     updatedAt: iso(task.updated_at),
     assignments: assignments.map(assignmentView),
+    attachments: attachments.map(attachmentView),
   };
 }
 
-export function taskDetailView({ task, assignments, events }) {
+export function taskDetailView({ task, assignments, events, attachments }) {
   return {
-    ...taskView(task, assignments),
+    ...taskView(task, assignments, attachments || []),
     events: (events || []).map((e) => ({
       id: e.id,
       assignmentId: e.assignment_id,
@@ -117,6 +136,7 @@ export function agentTaskView(row) {
     errorText: row.error_text,
     createdAt: iso(row.task_created_at || row.created_at),
     updatedAt: iso(row.updated_at),
+    attachments: (row.attachments || []).map(attachmentView),
   };
 }
 

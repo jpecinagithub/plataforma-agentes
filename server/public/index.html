@@ -117,10 +117,21 @@
             Título
             <input id="taskTitle" type="text" required maxlength="200" placeholder="Qué hay que hacer, en una frase">
           </label>
-          <label>
-            Detalle
-            <textarea id="taskBody" rows="4" maxlength="20000" placeholder="Contexto, qué se espera como resultado, límites…"></textarea>
-          </label>
+          <div class="composer" id="taskComposer">
+            <label for="taskBody">Detalle</label>
+            <textarea id="taskBody" rows="4" maxlength="20000" placeholder="Contexto, qué se espera como resultado, límites… También puedes dictarlo con el micrófono, pegar una foto o soltar archivos aquí."></textarea>
+            <div class="composer-bar">
+              <button id="attachBtn" class="icon-btn" type="button" title="Adjuntar fotos o archivos" aria-label="Adjuntar fotos o archivos">+</button>
+              <input id="taskFiles" type="file" multiple hidden
+                     accept=".png,.jpg,.jpeg,.gif,.webp,.bmp,.avif,.heic,.heif,.pdf,.txt,.md,.csv,.json,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.zip,.mp3,.wav,.m4a,.ogg,.opus,.webm,.mp4,.mov,image/*,application/pdf,audio/*,video/*">
+              <button id="micBtn" class="icon-btn" type="button" title="Dictar el detalle por voz" aria-label="Dictar el detalle por voz" aria-pressed="false">
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2z"/></svg>
+              </button>
+              <span id="micStatus" class="muted" role="status"></span>
+              <span class="composer-hint muted">Adjuntos: hasta 10 ficheros, 20 MB cada uno (fotos, PDF, documentos, audios…).</span>
+            </div>
+            <div id="attachmentPreview" class="attachment-preview" hidden></div>
+          </div>
           <div class="form-grid">
             <label>
               Prioridad
