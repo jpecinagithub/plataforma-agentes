@@ -5,12 +5,18 @@ import {
 } from '../src/validation.js';
 import { createMcpHandler, MCP_TOOLS } from '../src/mcp.js';
 
-test('setup: exige código, usuario válido y contraseña de 12+', () => {
+test('setup: exige código, usuario válido y contraseña de 8+', () => {
   assert.deepEqual(
     validateSetup({ code: 'codigo-temporal', username: 'jon', password: 'contraseña-larga' }),
     { code: 'codigo-temporal', username: 'jon', password: 'contraseña-larga' },
   );
+  // 8 caracteres exactos: aceptada. 7: rechazada.
+  assert.equal(
+    validateSetup({ code: 'codigo-temporal', username: 'jon', password: '12345678' }).password,
+    '12345678',
+  );
   assert.throws(() => validateSetup({ code: 'x', username: 'jon', password: 'contraseña-larga' }), ValidationError);
+  assert.throws(() => validateSetup({ code: 'codigo-temporal', username: 'jon', password: '1234567' }), ValidationError);
   assert.throws(() => validateSetup({ code: 'codigo-temporal', username: 'jon', password: 'corta' }), ValidationError);
   assert.throws(() => validateSetup({ code: 'codigo-temporal', username: 'jon con espacios', password: 'contraseña-larga' }), ValidationError);
 });

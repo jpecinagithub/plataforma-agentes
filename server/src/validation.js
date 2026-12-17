@@ -103,8 +103,8 @@ export function validateSetup(body) {
   if (!/^[\p{L}\p{N}._-]+$/u.test(username)) {
     fail('«username» solo admite letras, números, punto, guion y guion bajo.');
   }
-  if (typeof body.password !== 'string' || body.password.length < 12) {
-    fail('La contraseña debe tener al menos 12 caracteres.');
+  if (typeof body.password !== 'string' || body.password.length < 8) {
+    fail('La contraseña debe tener al menos 8 caracteres.');
   }
   if (body.password.length > 200) fail('La contraseña supera los 200 caracteres.');
   return { code, username, password: body.password };
