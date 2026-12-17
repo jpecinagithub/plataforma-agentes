@@ -1,0 +1,9 @@
+.env
+*.env
+config.local.json
+agent-kit/config.local.json
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+backups/
