@@ -13,7 +13,7 @@
       <span class="brand-mark" aria-hidden="true"></span>
       <div>
         <h1>Plataforma de agentes</h1>
-        <p>Mapa, inventario y salud del equipo</p>
+        <p>Mapa, inventario, encargos y salud del equipo</p>
       </div>
     </div>
     <div class="topbar-actions">
@@ -53,6 +53,10 @@
 
     <!-- Panel principal -->
     <section id="mainView" hidden>
+      <nav class="tabs" aria-label="Secciones del panel">
+        <button id="tabMapa" class="tab active" type="button">Mapa e inventario</button>
+        <button id="tabEncargos" class="tab" type="button">Encargos <span id="pendingBadge" class="tab-badge" hidden></span></button>
+      </nav>
       <div id="summary" class="summary" aria-label="Resumen del equipo"></div>
 
       <div id="mapaView">
@@ -101,22 +105,81 @@
       </div>
 
       <div id="detailView" hidden></div>
+
+      <!-- Encargos y difusión -->
+      <div id="encargosView" hidden>
+        <div class="section-head">
+          <h2>Nuevo encargo</h2>
+          <p class="muted">Escríbelo una vez y elige destinatarios: uno, varios o todos. Cada agente lo recoge en su revisión diaria (o cuando abras su chat), lo reclama, reporta avance y entrega el resultado aquí.</p>
+        </div>
+        <form id="createTaskForm" class="card">
+          <label>
+            Título
+            <input id="taskTitle" type="text" required maxlength="200" placeholder="Qué hay que hacer, en una frase">
+          </label>
+          <label>
+            Detalle
+            <textarea id="taskBody" rows="4" maxlength="20000" placeholder="Contexto, qué se espera como resultado, límites…"></textarea>
+          </label>
+          <div class="form-grid">
+            <label>
+              Prioridad
+              <select id="taskPriority">
+                <option value="baja">Baja</option>
+                <option value="normal" selected>Normal</option>
+                <option value="alta">Alta</option>
+                <option value="urgente">Urgente</option>
+              </select>
+            </label>
+            <label>
+              Plazo (opcional)
+              <input id="taskDue" type="datetime-local">
+            </label>
+          </div>
+          <fieldset class="agent-picker">
+            <legend>Destinatarios</legend>
+            <label class="check"><input id="taskAllAgents" type="checkbox"> Todos los agentes</label>
+            <div id="taskAgentChecks" class="agent-checks"></div>
+          </fieldset>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">Dejar el encargo</button>
+          </div>
+          <p id="createTaskError" class="form-error" role="alert" hidden></p>
+        </form>
+
+        <div class="section-head">
+          <h2>Matriz de encargos</h2>
+          <p class="muted">Filas: encargos · Columnas: agentes · Celdas: estado de cada uno. Pulsa un título para ver avance, entregas e historial.</p>
+        </div>
+        <div id="taskMatrix" class="table-scroll"></div>
+        <div id="taskDetail"></div>
+      </div>
     </section>
 
     <p id="loading" class="muted center">Cargando…</p>
   </main>
 
-  <!-- Código de un solo uso: se muestra una vez -->
+  <!-- Código de un solo uso y texto de incorporación: se muestra una vez -->
   <div id="codeModal" class="modal-backdrop" hidden>
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="codeModalTitle">
-      <h2 id="codeModalTitle">Código de alta</h2>
+    <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="codeModalTitle">
+      <h2 id="codeModalTitle">Incorporación del agente</h2>
       <p id="codeModalText" class="muted"></p>
+      <label>
+        Texto para pegar una sola vez en el chat de ese agente
+        <textarea id="onboardingText" rows="14" readonly></textarea>
+      </label>
       <div class="code-row">
-        <input id="codeValue" type="text" readonly aria-label="Código de alta de un solo uso">
-        <button id="copyCodeBtn" class="btn btn-primary" type="button">Copiar</button>
+        <button id="copyOnboardingBtn" class="btn btn-primary" type="button">Copiar el texto de incorporación</button>
       </div>
-      <p class="alert">Este código se muestra una sola vez y caduca. En el servidor solo queda su hash: si lo pierdes, genera otro desde la tarjeta del agente.</p>
-      <button id="closeCodeBtn" class="btn btn-block" type="button">Ya lo he guardado, cerrar</button>
+      <label>
+        Solo el código de alta (por si lo necesitas suelto)
+        <span class="code-row">
+          <input id="codeValue" type="text" readonly aria-label="Código de alta de un solo uso">
+          <button id="copyCodeBtn" class="btn" type="button">Copiar código</button>
+        </span>
+      </label>
+      <p class="alert">El código se muestra una sola vez y caduca. En el servidor solo queda su hash: si lo pierdes, genera otro desde la tarjeta del agente.</p>
+      <button id="closeCodeBtn" class="btn btn-block" type="button">Ya lo he copiado, cerrar</button>
     </div>
   </div>
 

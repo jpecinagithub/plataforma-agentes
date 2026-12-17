@@ -1,8 +1,11 @@
 # Plataforma de agentes
 
 Centralita privada de Jon para coordinar sus agentes Muse: registro
-dinámico, inventario gráfico, reporte diario y base MCP. Fase 1: backend y
-panel en Oracle, kit del agente v1 y onboarding de Muse 1.
+dinámico, inventario gráfico, reporte diario, encargos con difusión y
+MCP. Fase 1: backend y panel en Oracle, kit v1 y onboarding de Muse 1.
+Fase 2: encargos reales (Jon o agente, matriz de estados), kit v2 con
+comandos de encargos, texto de incorporación copiable en el panel y kit
+descargable desde `/agentes/kit/` para dar de alta a Muse 2-5.
 
 Diseño completo: `../your_files/plataforma-agentes-oracle/diseno-plataforma-agentes.md`
 (en el workspace de Muse 1).
@@ -10,9 +13,12 @@ Diseño completo: `../your_files/plataforma-agentes-oracle/diseno-plataforma-age
 ## Piezas
 
 - `server/` — API Node + panel web + PostgreSQL. Tras nginx en `/agentes/`,
-  puerto local `127.0.0.1:3940`.
-- `agent-kit/` — colector Python (solo stdlib), instrucciones permanentes y
-  plantilla de onboarding que se instala en cada agente.
+  puerto local `127.0.0.1:3940`. `server/kit/` son las copias del kit que
+  la plataforma sirve en `/agentes/kit/` para el onboarding (sin secretos);
+  deben coincidir con `agent-kit/` (hay test que lo comprueba en local).
+- `agent-kit/` — colector Python (solo stdlib), instrucciones permanentes,
+  skill equipo-agentes y plantilla de onboarding que se instala en cada
+  agente.
 - `docker-compose.yml` — app + PostgreSQL 16. Secretos en `.env` del
   servidor (0600, fuera de git).
 

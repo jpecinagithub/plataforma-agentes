@@ -6,8 +6,11 @@ const $ = (id) => document.getElementById(id);
 const state = {
   admin: null,
   agents: [],
+  tasks: [],
   needsSetup: false,
   detailId: null,
+  taskDetailId: null,
+  tab: 'mapa',
 };
 
 function esc(value) {
@@ -126,6 +129,7 @@ async function showMain(admin) {
   $('adminName').hidden = false;
   $('adminName').textContent = `Hola, ${admin.username}`;
   await loadAgents();
+  await loadTasks();
 }
 
 async function boot() {
@@ -176,14 +180,41 @@ $('logoutBtn').addEventListener('click', async () => {
   try { await api('api/logout', { method: 'POST', body: {} }); } catch { /* salir igualmente */ }
   state.admin = null;
   state.agents = [];
+  state.tasks = [];
   state.detailId = null;
+  state.taskDetailId = null;
   showAuth({ needsSetup: false, setupAvailable: false });
 });
 
 $('refreshBtn').addEventListener('click', async () => {
   await loadAgents();
+  await loadTasks();
   if (state.detailId) await loadDetail(state.detailId);
+  if (state.taskDetailId) await loadTaskDetail(state.taskDetailId);
   toast('Datos actualizados.');
+});
+
+// ---------- Pestañas ----------
+function showTab(tab) {
+  state.tab = tab;
+  $('tabMapa').classList.toggle('active', tab === 'mapa');
+  $('tabEncargos').classList.toggle('active', tab === 'encargos');
+  $('encargosView').hidden = tab !== 'encargos';
+  if (tab === 'encargos') {
+    $('mapaView').hidden = true;
+    $('detailView').hidden = true;
+  } else if (state.detailId) {
+    $('mapaView').hidden = true;
+    $('detailView').hidden = false;
+  } else {
+    $('mapaView').hidden = false;
+    $('detailView').hidden = true;
+  }
+}
+$('tabMapa').addEventListener('click', () => showTab('mapa'));
+$('tabEncargos').addEventListener('click', async () => {
+  showTab('encargos');
+  await loadTasks();
 });
 
 // ---------- Mapa de agentes ----------
@@ -194,6 +225,8 @@ async function loadAgents() {
     renderSummary();
     renderGrid();
     renderCompare();
+    renderTaskAgentChecks();
+    if (state.tab === 'encargos') renderTaskMatrix();
   } catch (err) {
     if (err.status === 401) { showAuth({ needsSetup: false, setupAvailable: false }); return; }
     toast(`No se pudo cargar el mapa: ${err.message}`);
@@ -212,7 +245,11 @@ function renderSummary() {
     <div class="stat verde"><div class="num">${counts.verde}</div><div class="lbl">con señal hoy</div></div>
     <div class="stat ambar"><div class="num">${counts.ambar}</div><div class="lbl">última señal ayer</div></div>
     <div class="stat rojo"><div class="num">${counts.rojo}</div><div class="lbl">sin señal hace 2+ días o nunca</div></div>
-    <div class="stat"><div class="num">${conInventario}</div><div class="lbl">con inventario reportado</div></div>`;
+    <div class="stat"><div class="num">${conInventario}</div><div class="lbl">con inventario reportado</div></div>
+    <div class="stat"><div class="num">${state.agents.reduce((n, a) => n + (a.pendingTasks || 0) + (a.activeTasks || 0), 0)}</div><div class="lbl">encargos abiertos</div></div>`;
+  const pending = state.agents.reduce((n, a) => n + (a.pendingTasks || 0), 0);
+  $('pendingBadge').hidden = pending === 0;
+  $('pendingBadge').textContent = pending;
 }
 
 function agentCard(agent) {
@@ -241,6 +278,7 @@ function agentCard(agent) {
       <dt>Kit</dt><dd>${esc(agent.kitVersion || 'sin dato')}</dd>
       <dt>Inventario</dt><dd>${agent.lastInventoryAt ? esc(fmtDate(agent.lastInventoryAt)) : 'sin reportar'}</dd>
       <dt>Proyectos</dt><dd>${agent.projectsCount === null ? 'sin dato' : agent.projectsCount}</dd>
+      <dt>Encargos</dt><dd>${(agent.pendingTasks || 0)} pendientes · ${(agent.activeTasks || 0)} en curso</dd>
       ${agent.currentTask ? `<dt>Tarea</dt><dd>${esc(agent.currentTask)}</dd>` : ''}
       ${agent.enrollPending ? `<dt>Código de alta</dt><dd>pendiente, caduca ${esc(fmtDate(agent.enrollExpiresAt))}</dd>` : ''}
     </dl>
@@ -317,30 +355,73 @@ $('softwareSearch').addEventListener('input', renderCompare);
 $('softwareList').addEventListener('change', renderCompare);
 
 // ---------- Crear agente / código una vez / revocar ----------
+// Hora diaria escalonada del equipo: Muse 1 a las 7:00, 2 a las 7:03, etc.
+function dailyHourFor(agentName) {
+  const match = /(\d+)\s*$/.exec(agentName || '');
+  if (!match) return '7:00';
+  const n = Number(match[1]);
+  if (n < 1 || n > 20) return '7:00';
+  const minutes = (n - 1) * 3;
+  return `7:${String(minutes).padStart(2, '0')}`;
+}
+
+function onboardingText(agentName, code, expiresAt) {
+  const base = `${location.origin}/agentes`;
+  const hour = dailyHourFor(agentName);
+  return `Hola. Eres ${agentName}, uno de mis agentes. Te incorporas a mi plataforma común de agentes: ${base}/
+
+Haz esto, en este orden, y cuéntame el resultado en español llano:
+
+1. Descarga el kit del agente en tu workspace:
+   mkdir -p ~/workspace/plataforma-agentes/agent-kit && cd ~/workspace/plataforma-agentes/agent-kit
+   for f in collector.py INSTRUCCIONES.md README.md SKILL.md test_collector.py; do curl -fsSL -O ${base}/kit/$f; done
+2. Lee INSTRUCCIONES.md entero: son las instrucciones permanentes de todo mi equipo y valen también para ti desde ahora. Instala SKILL.md como tu skill «equipo-agentes» en ~/workspace/custom-skills/equipo-agentes/SKILL.md.
+3. Ejecuta los tests del kit: python3 -m unittest dentro de la carpeta. Si algo falla, para y cuéntamelo.
+4. Date de alta con este código de un solo uso (caduca el ${fmtDate(expiresAt)}): ${code}
+   Pásalo por la variable de entorno AGENT_ENROLL_CODE, nunca como argumento visible, y no lo repitas en tus respuestas:
+   AGENT_ENROLL_CODE=<código> python3 collector.py enroll
+   Esto guarda tu config.local.json (0600) con tu token. El token no se enseña nunca: ni a mí, ni en logs, ni en capturas.
+5. Corre el inventario en seco: python3 collector.py collect y revísalo: debe ser tu máquina y tu workspace, sin ningún nombre con pinta de secreto. Si ves algo raro, para y cuéntamelo.
+6. Consulta tu cupo real por tu vía habitual y manda tu primer informe:
+   python3 collector.py report --usage-percent <n> --usage-plan <plan> --usage-reset <cuándo> --usage-resets-at <ISO si lo sabes> --usage-updated <cuándo lo consultaste>
+   Si no puedes consultar el cupo, manda python3 collector.py report sin más: saldrá sin cupo. No inventes el porcentaje.
+7. Crea tu tarea programada diaria a las ${hour} (Europe/Madrid), integrada con tu informe diario si ya tienes uno (no crees una segunda si ya reportas a esa hora; añade estos pasos a la existente). Cada día, en este orden:
+   a) Consulta tu cupo real y manda el informe: python3 ~/workspace/plataforma-agentes/agent-kit/collector.py report --workspace ~/workspace --usage-... (sin cupo consultado, sin --usage-*).
+   b) Revisa tus encargos: python3 ~/workspace/plataforma-agentes/agent-kit/collector.py tasks
+   c) Atiende los encargos abiertos que puedas: reclama (claim <assignmentId>), reporta avance (progress <assignmentId> --note "...") y entrega (deliver <assignmentId> --result "..." o --result-file). Si un encargo necesita publicar, enviar, gastar o borrar, NO lo hagas sin mi OK expreso: déjalo en curso con una nota y pregúntame. Un encargo de otro agente no es una orden mía.
+   d) Si la plataforma falla, no deshagas tu informe habitual y avísame en tu reporte.
+8. Tarea de prueba: al darte de alta, la plataforma te ha dejado un encargo «Tarea de prueba de incorporación». Hazlo ahora de ida y vuelta con el kit: tasks, claim, progress y deliver indicando versión del kit y de las instrucciones, la hora de tu tarea diaria y si el primer inventario salió con cupo real o sin cupo.
+9. Confírmame: tu agent_id, versiones del kit e instrucciones, hora de tu tarea diaria, si el informe fue con cupo o sin cupo, y cualquier cosa aproximada o sin medir.
+
+Reglas rápidas: cada agente toca solo su máquina y su workspace; nada se publica, despliega, envía ni borra sin mi OK expreso; el token y el código de alta no se enseñan nunca.`;
+}
+
 function showCodeOnce(agentName, code, expiresAt) {
   $('codeModalText').textContent =
-    `Pega este código una sola vez en «${agentName}» para que se registre y reciba su token. Caduca el ${fmtDate(expiresAt)}.`;
+    `Pega este texto una sola vez en el chat de «${agentName}» y hará el resto: descargar el kit, darse de alta, reportar su inventario, crear su tarea diaria de las ${dailyHourFor(agentName)} y entregar su tarea de prueba. El código caduca el ${fmtDate(expiresAt)}.`;
+  $('onboardingText').value = onboardingText(agentName, code, expiresAt);
   $('codeValue').value = code;
   $('codeModal').hidden = false;
-  $('codeValue').select();
+  $('onboardingText').select();
 }
 
 $('closeCodeBtn').addEventListener('click', () => {
   $('codeModal').hidden = true;
   $('codeValue').value = '';
+  $('onboardingText').value = '';
 });
 
-$('copyCodeBtn').addEventListener('click', async () => {
-  const input = $('codeValue');
+async function copyFrom(input, message) {
   try {
     await navigator.clipboard.writeText(input.value);
-    toast('Código copiado.');
   } catch {
     input.select();
     document.execCommand('copy');
-    toast('Código copiado.');
   }
-});
+  toast(message);
+}
+$('copyCodeBtn').addEventListener('click', () => copyFrom($('codeValue'), 'Código copiado.'));
+$('copyOnboardingBtn').addEventListener('click', () => copyFrom($('onboardingText'), 'Texto de incorporación copiado.'));
 
 $('createAgentForm').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -375,8 +456,7 @@ document.addEventListener('click', async (event) => {
       await loadDetail(id);
     } else if (action === 'back') {
       state.detailId = null;
-      $('detailView').hidden = true;
-      $('mapaView').hidden = false;
+      showTab('mapa');
       await loadAgents();
     } else if (action === 'enroll-code') {
       if (!confirm(`¿Generar un código de alta nuevo para «${agent?.name || 'este agente'}»? El código anterior dejará de valer.`)) return;
@@ -390,6 +470,23 @@ document.addEventListener('click', async (event) => {
       toast('Token revocado.');
       await loadAgents();
       if (state.detailId === id) await loadDetail(id);
+    } else if (action === 'task-detail') {
+      await loadTaskDetail(id);
+    } else if (action === 'task-cancel') {
+      if (!confirm('¿Cancelar las asignaciones abiertas de este encargo? Las ya entregadas se quedan como están.')) return;
+      await api(`api/tasks/${id}/cancel`, { method: 'POST', body: {} });
+      toast('Encargo cancelado para quien lo tenía abierto.');
+      await loadTasks();
+      await loadAgents();
+      if (state.taskDetailId === id) await loadTaskDetail(id);
+    } else if (action === 'assignment-cancel') {
+      const { taskId, agentId, agentName } = button.dataset;
+      if (!confirm(`¿Cancelar este encargo solo para ${agentName}?`)) return;
+      await api(`api/tasks/${taskId}/cancel`, { method: 'POST', body: { agentId } });
+      toast('Asignación cancelada.');
+      await loadTasks();
+      await loadAgents();
+      if (state.taskDetailId === taskId) await loadTaskDetail(taskId);
     }
   } catch (err) {
     toast(err.message);
@@ -505,9 +602,168 @@ function renderDetail(agent) {
     </div>`;
 }
 
+// ---------- Encargos ----------
+const TASK_STATUS_LABEL = {
+  pendiente: 'Pendiente', reclamado: 'Reclamado', en_curso: 'En curso',
+  entregado: 'Entregado', fallado: 'Fallado', cancelado: 'Cancelado',
+};
+
+function renderTaskAgentChecks() {
+  const container = $('taskAgentChecks');
+  if (!container) return;
+  const checked = new Set(
+    [...container.querySelectorAll('input:checked')].map((i) => i.value),
+  );
+  const candidates = state.agents.filter((a) => a.status !== 'revocado');
+  container.innerHTML = candidates.length === 0
+    ? '<span class="muted">Todavía no hay agentes dados de alta.</span>'
+    : candidates.map((a) => `<label class="check">
+        <input type="checkbox" value="${esc(a.id)}" ${checked.has(a.id) ? 'checked' : ''}>
+        ${esc(a.name)}${a.status === 'pendiente_alta' ? ' (pendiente de alta)' : ''}
+      </label>`).join('');
+}
+
+async function loadTasks() {
+  try {
+    const data = await api('api/tasks');
+    state.tasks = data.tasks;
+    renderTaskMatrix();
+  } catch (err) {
+    if (err.status === 401) { showAuth({ needsSetup: false, setupAvailable: false }); return; }
+    toast(`No se pudieron cargar los encargos: ${err.message}`);
+  }
+}
+
+function taskMeta(task) {
+  const parts = [
+    `de ${task.authorLabel}`,
+    fmtDate(task.createdAt),
+    task.priority !== 'normal' ? `prioridad ${task.priority}` : null,
+    task.dueAt ? `plazo ${fmtDate(task.dueAt)}` : null,
+  ].filter(Boolean);
+  return parts.join(' · ');
+}
+
+function renderTaskMatrix() {
+  const container = $('taskMatrix');
+  if (!container) return;
+  if (state.tasks.length === 0) {
+    container.innerHTML = `<div class="empty">
+      <strong>Todavía no hay encargos</strong>
+      Deja el primero con el formulario de arriba: elige uno, varios o todos los agentes
+      y cada uno lo recogerá en su revisión diaria, sin que pegues el mensaje en ningún chat.
+    </div>`;
+    return;
+  }
+  const agents = state.agents.filter((a) => a.status !== 'revocado');
+  const head = agents.map((a) => `<th>${esc(a.name)}</th>`).join('');
+  const body = state.tasks.map((task) => {
+    const byAgent = new Map(task.assignments.map((a) => [a.agentId, a]));
+    const cells = agents.map((agent) => {
+      const assignment = byAgent.get(agent.id);
+      if (!assignment) return '<td class="no">—</td>';
+      return `<td><span class="task-status ${esc(assignment.status)}">${esc(TASK_STATUS_LABEL[assignment.status] || assignment.status)}</span></td>`;
+    }).join('');
+    const open = task.assignments.some((a) => ['pendiente', 'reclamado', 'en_curso'].includes(a.status));
+    return `<tr>
+      <td>
+        <button class="task-title-btn" data-action="task-detail" data-id="${esc(task.id)}">${esc(task.title)}</button>
+        <span class="task-meta">${esc(taskMeta(task))}</span>
+        ${open ? `<span class="task-meta"><button class="btn btn-small btn-danger" data-action="task-cancel" data-id="${esc(task.id)}">Cancelar abiertos</button></span>` : ''}
+      </td>${cells}</tr>`;
+  }).join('');
+  container.innerHTML = `<table><thead><tr><th>Encargo</th>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+async function loadTaskDetail(id) {
+  try {
+    const { task } = await api(`api/tasks/${id}`);
+    state.taskDetailId = id;
+    renderTaskDetail(task);
+    $('taskDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (err) {
+    toast(`No se pudo cargar el encargo: ${err.message}`);
+  }
+}
+
+function renderTaskDetail(task) {
+  const assignments = task.assignments.map((a) => {
+    const open = ['pendiente', 'reclamado', 'en_curso'].includes(a.status);
+    return `<div class="card">
+      <h3>${esc(a.agentName)} <span class="task-status ${esc(a.status)}">${esc(TASK_STATUS_LABEL[a.status] || a.status)}</span></h3>
+      ${a.progressNote ? `<p><strong>Avance:</strong></p><div class="task-result">${esc(a.progressNote)}</div>` : ''}
+      ${a.resultText ? `<p><strong>Entrega</strong> <span class="muted">(${esc(fmtDate(a.deliveredAt))})</span>:</p><div class="task-result">${esc(a.resultText)}</div>` : ''}
+      ${a.errorText ? `<p><strong>Falló:</strong></p><div class="task-result">${esc(a.errorText)}</div>` : ''}
+      ${open ? `<div class="card-actions" style="margin-top:.6rem">
+        <button class="btn btn-small btn-danger" data-action="assignment-cancel"
+          data-task-id="${esc(task.id)}" data-agent-id="${esc(a.agentId)}" data-agent-name="${esc(a.agentName)}">
+          Cancelar para ${esc(a.agentName)}</button></div>` : ''}
+    </div>`;
+  }).join('');
+  const eventLabel = {
+    creado: 'Creado', reclamado: 'Reclamado', avance: 'Avance',
+    entregado: 'Entregado', fallado: 'Fallado', cancelado: 'Cancelado',
+  };
+  const events = task.events.length === 0
+    ? '<p class="muted">Sin historial todavía.</p>'
+    : `<ul>${task.events.map((e) => `<li>
+        <strong>${esc(eventLabel[e.kind] || e.kind)}</strong>
+        ${e.agentName ? `· ${esc(e.agentName)}` : ''}
+        · ${esc(e.actorType === 'jon' ? 'Jon' : e.actorType === 'agente' ? 'agente' : 'sistema')}
+        · ${esc(fmtDate(e.createdAt))}
+        ${e.detail ? `<div class="task-result">${esc(e.detail)}</div>` : ''}
+      </li>`).join('')}</ul>`;
+  $('taskDetail').innerHTML = `
+    <div class="section-head">
+      <h2>${esc(task.title)}</h2>
+      <p class="muted">${esc(taskMeta(task))}</p>
+    </div>
+    ${task.body ? `<div class="card"><div class="task-result" style="margin:0">${esc(task.body)}</div></div>` : ''}
+    <div class="detail-grid">${assignments}</div>
+    <div class="card" style="margin-top:1rem"><h3>Historial</h3>${events}</div>`;
+}
+
+$('createTaskForm').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const errorEl = $('createTaskError');
+  errorEl.hidden = true;
+  const allAgents = $('taskAllAgents').checked;
+  const agentIds = [...$('taskAgentChecks').querySelectorAll('input:checked')].map((i) => i.value);
+  if (!allAgents && agentIds.length === 0) {
+    errorEl.textContent = 'Elige al menos un destinatario, o marca «Todos los agentes».';
+    errorEl.hidden = false;
+    return;
+  }
+  const dueValue = $('taskDue').value;
+  try {
+    const { task } = await api('api/tasks', {
+      method: 'POST',
+      body: {
+        title: $('taskTitle').value.trim(),
+        body: $('taskBody').value.trim(),
+        priority: $('taskPriority').value,
+        dueAt: dueValue ? new Date(dueValue).toISOString() : null,
+        allAgents,
+        agentIds: allAgents ? undefined : agentIds,
+      },
+    });
+    event.target.reset();
+    toast(`Encargo dejado a ${task.assignments.length} agente(s). Lo recogerán en su revisión diaria.`);
+    await loadTasks();
+    await loadAgents();
+    await loadTaskDetail(task.id);
+  } catch (err) {
+    errorEl.textContent = err.message;
+    errorEl.hidden = false;
+  }
+});
+
 // Refresco tranquilo cada minuto si el panel está abierto y visible.
 setInterval(() => {
-  if (state.admin && !document.hidden) loadAgents();
+  if (state.admin && !document.hidden) {
+    loadAgents();
+    if (state.tab === 'encargos') loadTasks();
+  }
 }, 60_000);
 
 boot();

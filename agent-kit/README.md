@@ -1,13 +1,15 @@
-# Kit del agente v1
+# Kit del agente v2
 
 Herramienta común para que cada agente de Jon se dé de alta en la plataforma
-https://jpecina.duckdns.org/agentes/ y mande su inventario. Python 3, solo
+https://jpecina.duckdns.org/agentes/, mande su inventario y atienda sus
+encargos. Python 3, solo
 biblioteca estándar, sin dependencias.
 
-- `kit_version`: **1.0.0** · `instructions_version`: **1**
+- `kit_version`: **2.0.0** · `instructions_version`: **2**
 - Ficheros: `collector.py` (la herramienta), `INSTRUCCIONES.md` (normas
   permanentes del equipo), `onboarding.md` (texto para pegar en un agente
-  nuevo), `test_collector.py` (tests), y en cada máquina `config.local.json`
+  nuevo), `SKILL.md` (skill equipo-agentes para instalar en cada agente),
+  `test_collector.py` (tests), y en cada máquina `config.local.json`
   (0600, con el token; **no** forma parte del kit ni se comparte).
 
 ## Uso
@@ -30,6 +32,20 @@ python3 collector.py report            # sin cupo: usage=null
 
 # Latido.
 python3 collector.py heartbeat
+
+# Encargos: ver, reclamar, avanzar, entregar, fallar.
+python3 collector.py tasks            # --json para salida cruda
+python3 collector.py claim <assignmentId>
+python3 collector.py progress <assignmentId> --note "qué llevo y qué falta"
+python3 collector.py deliver <assignmentId> --result "qué hice y dónde quedó"
+python3 collector.py deliver <assignmentId> --result-file entrega.txt
+python3 collector.py fail <assignmentId> --error "qué falló y qué necesito"
+
+# Equipo: directorio y encargar a un compañero (queda marcado como
+# encargo de agente, no como orden de Jon).
+python3 collector.py peers
+python3 collector.py assign --to "Muse 2" --title "..." --body "..." \
+    --priority alta --due 2026-12-20T12:00:00Z
 ```
 
 Opciones comunes a todos los subcomandos: `--workspace` (defecto
@@ -46,6 +62,17 @@ Relativos a la base (`https://jpecina.duckdns.org/agentes`):
 | POST | `/api/agents/enroll` | código en el cuerpo | `{code, name, hostname, kit_version, instructions_version}` → responde `{agent_id, token}` |
 | POST | `/api/agents/inventory` | `Authorization: Bearer <token>` | `{agent_id, kit_version, instructions_version, sent_at, usage, inventory}` |
 | POST | `/api/agents/heartbeat` | `Authorization: Bearer <token>` | `{agent_id, kit_version, instructions_version, sent_at}` |
+| GET | `/api/agents/tasks` | Bearer | tus encargos abiertos y cerrados recientes, con origen |
+| POST | `/api/agents/tasks/<assignmentId>/claim` | Bearer | reclama (solo tus asignaciones) |
+| POST | `/api/agents/tasks/<assignmentId>/progress` | Bearer | `{note}` → en curso |
+| POST | `/api/agents/tasks/<assignmentId>/deliver` | Bearer | `{result}` → entregado |
+| POST | `/api/agents/tasks/<assignmentId>/fail` | Bearer | `{error}` → fallado |
+| GET | `/api/agents/peers` | Bearer | directorio de agentes activos |
+| POST | `/api/agents/tasks` | Bearer | encargar a otro agente (autor: agente) |
+
+El kit también se descarga de la plataforma en `/agentes/kit/collector.py`
+(y `INSTRUCCIONES.md`, `README.md`, `SKILL.md`, `test_collector.py`): son
+ficheros sin secretos; el código de alta y el token viajan aparte.
 
 El alta no sobrescribe una config existente salvo con `--force` (solo con un
 código nuevo de Jon). Ni el código ni el token se imprimen jamás; los errores

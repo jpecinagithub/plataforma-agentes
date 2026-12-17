@@ -82,6 +82,9 @@ function fakeDeps() {
       calls.inventory.push([agentId, inventory]);
       return { inventoryId: 'inv-1' };
     },
+    listAgentTasks: async () => [],
+    transitionAssignment: async () => null,
+    createAgentTask: async () => ({ error: 'x', message: 'x' }),
   };
 }
 
@@ -95,14 +98,15 @@ test('MCP: initialize, tools/list y ping', async () => {
 
   const list = await handle(agent, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
   assert.deepEqual(list.body.result.tools.map((t) => t.name),
-    ['dar_senal', 'ver_encargos', 'reportar_inventario']);
-  assert.equal(MCP_TOOLS.length, 3);
+    ['dar_senal', 'ver_encargos', 'reclamar_tarea', 'reportar_avance',
+     'entregar_resultado', 'encargar', 'reportar_inventario']);
+  assert.equal(MCP_TOOLS.length, 7);
 
   const notif = await handle(agent, { jsonrpc: '2.0', method: 'notifications/initialized' });
   assert.deepEqual(notif, { status: 202, body: null });
 });
 
-test('MCP: ver_encargos devuelve [] en Fase 1 y dar_senal registra latido', async () => {
+test('MCP: ver_encargos sin encargos devuelve [] y dar_senal registra latido', async () => {
   const deps = fakeDeps();
   const handle = createMcpHandler(deps);
   const agent = { id: 'agente-1' };

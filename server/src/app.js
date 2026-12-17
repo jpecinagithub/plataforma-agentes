@@ -12,18 +12,34 @@ import { RateLimiter, clientIp } from './rateLimit.js';
 import {
   ValidationError, validateSetup, validateLogin, validateAgentCreate,
   validateEnroll, validateHeartbeat, validateInventory,
+  validateTaskCreate, validateAgentTaskCreate, validateTaskProgress,
+  validateTaskDeliver, validateTaskFail, validateTaskCancel,
 } from './validation.js';
-import { agentView, agentDetailView } from './views.js';
+import {
+  agentView, agentDetailView, taskView, taskDetailView, agentTaskView, assignmentView,
+} from './views.js';
 import { createMcpHandler } from './mcp.js';
 import { semaphore } from './semaphore.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const KIT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'kit');
 const STATIC_FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+};
+// Kit del agente descargable para el onboarding: son ficheros sin secretos
+// (el código de alta y el token viajan aparte). Copias sincronizadas con
+// agent-kit/ del repo; un test local comprueba que no se desincronizan.
+const KIT_FILES = {
+  '/kit/collector.py': ['collector.py', 'text/x-python; charset=utf-8'],
+  '/kit/INSTRUCCIONES.md': ['INSTRUCCIONES.md', 'text/markdown; charset=utf-8'],
+  '/kit/README.md': ['README.md', 'text/markdown; charset=utf-8'],
+  '/kit/onboarding.md': ['onboarding.md', 'text/markdown; charset=utf-8'],
+  '/kit/SKILL.md': ['SKILL.md', 'text/markdown; charset=utf-8'],
+  '/kit/test_collector.py': ['test_collector.py', 'text/x-python; charset=utf-8'],
 };
 
 const BODY_LIMIT_SMALL = 64 * 1024;
@@ -95,9 +111,47 @@ export function createApp({ store, config, logger = console }) {
   const loginLimiter = new RateLimiter({ limit: 10, windowMs: 15 * 60 * 1000 });
   const setupLimiter = new RateLimiter({ limit: 10, windowMs: 15 * 60 * 1000 });
   const enrollLimiter = new RateLimiter({ limit: 20, windowMs: 15 * 60 * 1000 });
+  // Encargo creado por un agente: resuelve nombres, prohíbe encargarse a
+  // uno mismo y marca el autor como agente (nunca como Jon).
+  async function createAgentTask(agent, body) {
+    let agentIds = body.agentIds;
+    if (!agentIds) {
+      const peers = await store.listPeers();
+      const byName = new Map(peers.map((p) => [p.name.toLowerCase(), p.id]));
+      const missing = body.agentNames.filter((n) => !byName.has(n.toLowerCase()));
+      if (missing.length > 0) {
+        return {
+          error: 'agentes_no_validos',
+          message: `No hay agente activo con ese nombre: ${missing.join(', ')}.`,
+        };
+      }
+      agentIds = body.agentNames.map((n) => byName.get(n.toLowerCase()));
+    }
+    if (agentIds.includes(agent.id)) {
+      return {
+        error: 'agentes_no_validos',
+        message: 'No puedes encargarte trabajo a ti mismo por el bus.',
+      };
+    }
+    const created = await store.createTask({
+      title: body.title, body: body.body, priority: body.priority,
+      dueAt: body.dueAt, agentIds, authorType: 'agente', authorAgentId: agent.id,
+    });
+    if (created.error) {
+      return {
+        error: created.error,
+        message: 'Alguno de los destinatarios no existe o está revocado.',
+      };
+    }
+    return created;
+  }
+
   const handleMcp = createMcpHandler({
     recordHeartbeat: (agentId, data) => store.recordHeartbeat(agentId, data, 'mcp'),
     recordInventory: (agentId, inventory) => store.recordInventory(agentId, inventory),
+    listAgentTasks: (agentId) => store.listAgentTasks(agentId),
+    transitionAssignment: (args) => store.transitionAssignment(args),
+    createAgentTask,
   });
 
   // Hash de relleno para que un login con usuario inexistente cueste lo
@@ -372,6 +426,130 @@ export function createApp({ store, config, logger = console }) {
       },
     },
 
+    // ---------- Encargos (panel, con sesión) ----------
+    {
+      method: 'GET', pattern: /^\/api\/tasks$/,
+      handler: async (req, res) => {
+        await requireAdmin(req);
+        const rows = await store.listTasks();
+        sendJson(req, res, 200, {
+          tasks: rows.map(({ task, assignments }) => taskView(task, assignments)),
+          generatedAt: new Date().toISOString(),
+        });
+      },
+    },
+    {
+      method: 'POST', pattern: /^\/api\/tasks$/,
+      handler: async (req, res) => {
+        requirePanelHeader(req);
+        await requireAdmin(req);
+        const body = validateTaskCreate(await readJsonBody(req, BODY_LIMIT_SMALL));
+        let agentIds = body.agentIds;
+        if (body.allAgents) {
+          const agents = await store.listAgents();
+          agentIds = agents.filter((a) => a.status !== 'revocado').map((a) => a.id);
+          if (agentIds.length === 0) {
+            throw new HttpError(400, 'sin_agentes', 'No hay agentes a los que encargar.');
+          }
+        }
+        const created = await store.createTask({
+          title: body.title, body: body.body, priority: body.priority,
+          dueAt: body.dueAt, agentIds, authorType: 'jon', authorAgentId: null,
+        });
+        if (created.error) {
+          throw new HttpError(400, 'agentes_no_validos',
+            'Alguno de los destinatarios no existe o está revocado.');
+        }
+        const detail = await store.getTask(created.task.id);
+        sendJson(req, res, 201, { task: taskDetailView(detail) });
+      },
+    },
+    {
+      method: 'GET', pattern: /^\/api\/tasks\/([0-9a-fA-F-]{36})$/,
+      handler: async (req, res, [id]) => {
+        await requireAdmin(req);
+        const detail = await store.getTask(id);
+        if (!detail) throw new HttpError(404, 'encargo_no_encontrado', 'Ese encargo no existe.');
+        sendJson(req, res, 200, { task: taskDetailView(detail) });
+      },
+    },
+    {
+      method: 'POST', pattern: /^\/api\/tasks\/([0-9a-fA-F-]{36})\/cancel$/,
+      handler: async (req, res, [id]) => {
+        requirePanelHeader(req);
+        await requireAdmin(req);
+        const body = validateTaskCancel(await readJsonBody(req, BODY_LIMIT_SMALL));
+        const cancelled = await store.cancelTask(id, body.agentId);
+        if (cancelled === null) {
+          throw new HttpError(404, 'encargo_no_encontrado', 'Ese encargo no existe.');
+        }
+        const detail = await store.getTask(id);
+        sendJson(req, res, 200, { cancelled, task: taskDetailView(detail) });
+      },
+    },
+
+    // ---------- Encargos (agente, Bearer) ----------
+    {
+      method: 'GET', pattern: /^\/api\/agents\/tasks$/,
+      handler: async (req, res) => {
+        const agent = await requireAgent(req);
+        const rows = await store.listAgentTasks(agent.id);
+        sendJson(req, res, 200, { encargos: rows.map(agentTaskView) });
+      },
+    },
+    {
+      method: 'GET', pattern: /^\/api\/agents\/peers$/,
+      handler: async (req, res) => {
+        await requireAgent(req);
+        const peers = await store.listPeers();
+        sendJson(req, res, 200, {
+          agents: peers.map((p) => ({ id: p.id, name: p.name, role: p.role, status: p.status })),
+        });
+      },
+    },
+    {
+      method: 'POST', pattern: /^\/api\/agents\/tasks$/,
+      handler: async (req, res) => {
+        const agent = await requireAgent(req);
+        const body = validateAgentTaskCreate(await readJsonBody(req, BODY_LIMIT_SMALL));
+        const created = await createAgentTask(agent, body);
+        if (created.error) throw new HttpError(400, created.error, created.message);
+        const detail = await store.getTask(created.task.id);
+        sendJson(req, res, 201, { task: taskDetailView(detail) });
+      },
+    },
+    ...['claim', 'progress', 'deliver', 'fail'].map((action) => ({
+      method: 'POST',
+      pattern: new RegExp(`^/api/agents/tasks/([0-9a-fA-F-]{36})/${action}$`),
+      handler: async (req, res, [assignmentId]) => {
+        const agent = await requireAgent(req);
+        const raw = await readJsonBody(req, BODY_LIMIT_SMALL);
+        const args = { assignmentId, agentId: agent.id };
+        if (action === 'claim') {
+          args.action = 'reclamar';
+        } else if (action === 'progress') {
+          args.action = 'avance';
+          args.note = validateTaskProgress(raw).note;
+        } else if (action === 'deliver') {
+          args.action = 'entregar';
+          args.result = validateTaskDeliver(raw).result;
+        } else {
+          args.action = 'fallar';
+          args.errorText = validateTaskFail(raw).error;
+        }
+        const result = await store.transitionAssignment(args);
+        if (result === null) {
+          throw new HttpError(404, 'encargo_no_encontrado',
+            'Ese encargo no existe o no es tuyo: solo puedes tocar tus propias asignaciones.');
+        }
+        if (result.error) {
+          throw new HttpError(409, 'estado_no_valido',
+            `Ese encargo ya está en estado «${result.status}» y no admite ese cambio.`);
+        }
+        sendJson(req, res, 200, { assignment: assignmentView(result.assignment) });
+      },
+    })),
+
     // ---------- MCP ----------
     {
       method: 'POST', pattern: /^\/api\/mcp$/,
@@ -406,10 +584,12 @@ export function createApp({ store, config, logger = console }) {
   ];
 
   async function serveStatic(req, res, pathname) {
-    const entry = STATIC_FILES[pathname];
-    if (!entry || (req.method !== 'GET' && req.method !== 'HEAD')) return false;
+    if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+    const kitEntry = KIT_FILES[pathname];
+    const entry = kitEntry || STATIC_FILES[pathname];
+    if (!entry) return false;
     const [file, contentType] = entry;
-    const content = await readFile(path.join(PUBLIC_DIR, file));
+    const content = await readFile(path.join(kitEntry ? KIT_DIR : PUBLIC_DIR, file));
     res.writeHead(200, {
       'Content-Type': contentType,
       'Content-Length': content.length,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kit del agente v1 para la plataforma de agentes de Jon.
+"""Kit del agente v2 para la plataforma de agentes de Jon.
 
 Solo biblioteca estándar de Python 3. Subcomandos:
 
@@ -14,10 +14,18 @@ Solo biblioteca estándar de Python 3. Subcomandos:
              el agente lo pasa con --usage-* tras consultarlo de verdad;
              si no, usage=null. Nunca se inventa.
   heartbeat  POST /api/agents/heartbeat con el token como Bearer.
+  tasks      Lista tus encargos (abiertos y cerrados recientes).
+  claim      Reclama un encargo pendiente por su assignmentId.
+  progress   Reporta avance (--note): pasa a en curso.
+  deliver    Entrega el resultado (--result o --result-file).
+  fail       Marca un encargo como fallado (--error).
+  peers      Directorio de agentes activos del equipo.
+  assign     Deja un encargo a otro agente (--to "Muse 2"). Queda
+             marcado como encargo de agente, no como orden de Jon.
 
 Plataforma: https://jpecina.duckdns.org/agentes/
 Endpoints (relativos a base_url): /api/agents/enroll, /api/agents/inventory,
-/api/agents/heartbeat.
+/api/agents/heartbeat, /api/agents/tasks, /api/agents/peers.
 
 Seguridad: ningún nombre que parezca secreto (.env, *token*, *secret*,
 *password*, *credential*, *.key, *.pem, .ssh, config.local.json, ...)
@@ -44,8 +52,8 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-KIT_VERSION = "1.0.0"
-INSTRUCTIONS_VERSION = 1
+KIT_VERSION = "2.0.0"
+INSTRUCTIONS_VERSION = 2
 SCHEMA_VERSION = 1
 DEFAULT_BASE_URL = "https://jpecina.duckdns.org/agentes"
 
@@ -176,6 +184,39 @@ def http_post_json(url, payload, token=None, timeout=HTTP_TIMEOUT_S,
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read(65536)
+            status = resp.status
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = exc.read(2048).decode("utf-8", "replace").strip()
+        except Exception:
+            detail = ""
+        msg = f"HTTP {exc.code} en {url}"
+        if detail:
+            msg += f": {scrub(detail[:500], *secrets)}"
+        raise HttpError(msg) from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, "reason", exc)
+        raise HttpError(
+            f"Sin conexión con {url}: {scrub(reason, *secrets)}") from None
+    parsed = None
+    if raw:
+        try:
+            parsed = json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            parsed = None
+    return status, parsed
+
+
+def http_get_json(url, token=None, timeout=HTTP_TIMEOUT_S):
+    """GET JSON con Bearer; devuelve (status, dict|None)."""
+    req = urllib.request.Request(url, method="GET")
+    req.add_header("User-Agent", f"agent-kit/{KIT_VERSION}")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    secrets = (token,) if token else ()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read(1048576)
             status = resp.status
     except urllib.error.HTTPError as exc:
         try:
@@ -830,7 +871,7 @@ def to_server_payload(inventory):
             "schedule": t.get("schedule"),
             "status": t.get("source"),
         } for t in inventory.get("scheduled_tasks", [])][:200],
-        "capabilities": ["inventario", "latido", "mcp"],
+        "capabilities": ["inventario", "latido", "mcp", "encargos"],
     }
 
 # --------------------------------------------------------------------------
@@ -964,6 +1005,147 @@ def cmd_heartbeat(args):
     return 0
 
 
+# --------------------------------------------------------------------------
+# Encargos (Fase 2)
+# --------------------------------------------------------------------------
+
+def _base_and_config(args):
+    config = _load_config_or_exit(args)
+    return (args.base_url or config["base_url"]).rstrip("/"), config
+
+
+def _task_call(args, method, path, payload=None):
+    base_url, config = _base_and_config(args)
+    try:
+        if method == "GET":
+            _status, resp = http_get_json(
+                base_url + path, token=config["token"],
+                timeout=args.timeout)
+        else:
+            _status, resp = http_post_json(
+                base_url + path, payload or {}, token=config["token"],
+                timeout=args.timeout)
+    except HttpError as exc:
+        raise SystemExit(f"Encargos: {scrub(exc, config['token'])}")
+    return resp or {}
+
+
+_STATUS_ES = {
+    "pendiente": "PENDIENTE", "reclamado": "RECLAMADO",
+    "en_curso": "EN CURSO", "entregado": "ENTREGADO",
+    "fallado": "FALLADO", "cancelado": "CANCELADO",
+}
+
+
+def cmd_tasks(args):
+    resp = _task_call(args, "GET", "/api/agents/tasks")
+    encargos = resp.get("encargos", [])
+    if args.json:
+        print(json.dumps(encargos, indent=2, ensure_ascii=False))
+        return 0
+    abiertos = [e for e in encargos
+                if e["status"] in ("pendiente", "reclamado", "en_curso")]
+    cerrados = [e for e in encargos if e not in abiertos]
+    if not encargos:
+        print("Sin encargos. Buzón vacío.")
+        return 0
+    print(f"Encargos abiertos: {len(abiertos)}"
+          + (f" · cerrados recientes: {len(cerrados)}" if cerrados else ""))
+    for e in abiertos + cerrados:
+        print(f"\n[{_STATUS_ES.get(e['status'], e['status'])}] "
+              f"{e['title']}  (prioridad {e['priority']}, de {e['authorLabel']}"
+              + (f", plazo {e['dueAt']}" if e.get("dueAt") else "") + ")")
+        print(f"  assignmentId: {e['assignmentId']}")
+        if e.get("body"):
+            for line in e["body"].splitlines():
+                print(f"  {line}")
+        if e.get("progressNote"):
+            print(f"  Avance: {e['progressNote']}")
+        if e.get("resultText"):
+            print(f"  Entrega: {e['resultText']}")
+        if e.get("errorText"):
+            print(f"  Fallo: {e['errorText']}")
+    if abiertos:
+        print("\nPara atender uno: collector.py claim <assignmentId>, "
+              "progress <assignmentId> --note \"...\", "
+              "deliver <assignmentId> --result \"...\"")
+    return 0
+
+
+def _transition(args, action, payload, verb):
+    resp = _task_call(
+        args, "POST", f"/api/agents/tasks/{args.assignment_id}/{action}",
+        payload)
+    assignment = resp.get("assignment", {})
+    print(f"Encargo {verb}: estado {assignment.get('status', '?')} "
+          f"(assignmentId {args.assignment_id}).")
+    return 0
+
+
+def cmd_claim(args):
+    return _transition(args, "claim", {}, "reclamado")
+
+
+def cmd_progress(args):
+    return _transition(args, "progress", {"note": args.note},
+                       "en curso, avance guardado")
+
+
+def cmd_deliver(args):
+    result = args.result
+    if args.result_file:
+        try:
+            result = Path(args.result_file).expanduser().read_text(
+                encoding="utf-8").strip()
+        except OSError as exc:
+            raise SystemExit(f"No se pudo leer --result-file: {exc}")
+    if not result:
+        raise SystemExit("Falta el resultado: --result o --result-file.")
+    return _transition(args, "deliver", {"result": result}, "entregado")
+
+
+def cmd_fail(args):
+    return _transition(args, "fail", {"error": args.error},
+                       "marcado como fallado")
+
+
+def cmd_peers(args):
+    resp = _task_call(args, "GET", "/api/agents/peers")
+    agents = resp.get("agents", [])
+    if args.json:
+        print(json.dumps(agents, indent=2, ensure_ascii=False))
+        return 0
+    if not agents:
+        print("Sin agentes activos en el directorio.")
+        return 0
+    for a in agents:
+        print(f"- {a['name']}" + (f" ({a['role']})" if a.get("role") else "")
+              + f"  id={a['id']}")
+    return 0
+
+
+def cmd_assign(args):
+    names = [n.strip() for n in args.to.split(",") if n.strip()]
+    if not names:
+        raise SystemExit("--to necesita al menos un nombre de agente.")
+    payload = {
+        "title": args.title,
+        "body": args.body or "",
+        "agentNames": names,
+        "priority": args.priority,
+    }
+    if args.due:
+        payload["dueAt"] = args.due
+    resp = _task_call(args, "POST", "/api/agents/tasks", payload)
+    task = resp.get("task", {})
+    destinos = ", ".join(
+        a.get("agentName") or a["agentId"]
+        for a in task.get("assignments", []))
+    print(f"Encargo dejado a: {destinos}. Queda marcado como encargo de "
+          "agente, no como orden de Jon.")
+    return 0
+
+
 def _add_usage_args(parser):
     parser.add_argument(
         "--usage-percent", type=float, default=None,
@@ -983,7 +1165,7 @@ def _add_usage_args(parser):
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="collector.py",
-        description="Kit del agente v1: inventario y reporte a la "
+        description="Kit del agente v2: inventario y reporte a la "
                     "plataforma de agentes de Jon.")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--workspace", default=None,
@@ -1028,6 +1210,65 @@ def build_parser():
     p_heart = sub.add_parser(
         "heartbeat", parents=[common], help="Envía un latido a /api/agents/heartbeat.")
     p_heart.set_defaults(func=cmd_heartbeat)
+
+    p_tasks = sub.add_parser(
+        "tasks", parents=[common],
+        help="Lista tus encargos (abiertos y cerrados recientes).")
+    p_tasks.add_argument("--json", action="store_true",
+                         help="Salida JSON cruda.")
+    p_tasks.set_defaults(func=cmd_tasks)
+
+    p_claim = sub.add_parser(
+        "claim", parents=[common], help="Reclama un encargo pendiente.")
+    p_claim.add_argument("assignment_id")
+    p_claim.set_defaults(func=cmd_claim)
+
+    p_progress = sub.add_parser(
+        "progress", parents=[common],
+        help="Reporta avance: el encargo pasa a en curso.")
+    p_progress.add_argument("assignment_id")
+    p_progress.add_argument("--note", required=True,
+                            help="Qué llevas hecho y qué falta.")
+    p_progress.set_defaults(func=cmd_progress)
+
+    p_deliver = sub.add_parser(
+        "deliver", parents=[common],
+        help="Entrega el resultado y cierra el encargo.")
+    p_deliver.add_argument("assignment_id")
+    p_deliver.add_argument("--result", default=None,
+                           help="El resultado en texto.")
+    p_deliver.add_argument("--result-file", default=None,
+                           help="Fichero con el resultado en texto.")
+    p_deliver.set_defaults(func=cmd_deliver)
+
+    p_fail = sub.add_parser(
+        "fail", parents=[common],
+        help="Marca un encargo como fallado, con el motivo.")
+    p_fail.add_argument("assignment_id")
+    p_fail.add_argument("--error", required=True,
+                        help="Qué falló y qué necesitas.")
+    p_fail.set_defaults(func=cmd_fail)
+
+    p_peers = sub.add_parser(
+        "peers", parents=[common],
+        help="Directorio de agentes activos del equipo.")
+    p_peers.add_argument("--json", action="store_true",
+                         help="Salida JSON cruda.")
+    p_peers.set_defaults(func=cmd_peers)
+
+    p_assign = sub.add_parser(
+        "assign", parents=[common],
+        help="Deja un encargo a otro agente (queda como encargo de "
+             "agente, no como orden de Jon).")
+    p_assign.add_argument("--to", required=True,
+                          help="Nombre(s) exacto(s), separados por comas.")
+    p_assign.add_argument("--title", required=True)
+    p_assign.add_argument("--body", default=None, help="Detalle.")
+    p_assign.add_argument("--priority", default="normal",
+                          choices=["baja", "normal", "alta", "urgente"])
+    p_assign.add_argument("--due", default=None,
+                          help="Plazo en ISO 8601.")
+    p_assign.set_defaults(func=cmd_assign)
     return parser
 
 

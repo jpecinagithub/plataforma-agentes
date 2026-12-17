@@ -177,12 +177,164 @@ test('flujo completo: setup → login → alta → inventario → MCP → revoca
       method: 'POST', headers: bearer,
       body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'ver_encargos', arguments: {} } },
     });
-    assert.deepEqual(r.json.result.structuredContent, { encargos: [] });
+    // Al alta se le dejó la tarea de prueba de incorporación.
+    assert.equal(r.json.result.structuredContent.encargos.length, 1);
+    assert.match(r.json.result.structuredContent.encargos[0].title, /prueba de incorporación/i);
     r = await call('/api/mcp', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: { jsonrpc: '2.0', id: 3, method: 'tools/list' },
     });
     assert.equal(r.status, 401);
+
+    // ---------- Fase 2: encargos ----------
+    // Segundo agente de prueba con su alta y su tarea de prueba automática
+    r = await call('/api/agents', {
+      method: 'POST', headers: auth, body: { name: 'Muse 2', role: 'Vídeo' },
+    });
+    assert.equal(r.status, 201);
+    const agent2Id = r.json.agent.id;
+    r = await call('/api/agents/enroll', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: { code: r.json.enrollCode, kitVersion: '2.0.0' },
+    });
+    assert.equal(r.status, 200);
+    const bearer2 = { Authorization: `Bearer ${r.json.token}`, 'Content-Type': 'application/json' };
+
+    // Cada agente ve solo su tarea de prueba
+    r = await call('/api/agents/tasks', { headers: bearer });
+    assert.equal(r.json.encargos.length, 1);
+    const prueba1 = r.json.encargos[0];
+    assert.equal(prueba1.authorLabel, 'Jon');
+    r = await call('/api/agents/tasks', { headers: bearer2 });
+    assert.equal(r.json.encargos.length, 1);
+    const prueba2 = r.json.encargos[0];
+    assert.notEqual(prueba1.assignmentId, prueba2.assignmentId);
+
+    // Aislamiento: Muse 2 no puede reclamar la asignación de Muse 1
+    r = await call(`/api/agents/tasks/${prueba1.assignmentId}/claim`, {
+      method: 'POST', headers: bearer2, body: {},
+    });
+    assert.equal(r.status, 404);
+
+    // Ida y vuelta de la prueba: reclamar → avance → entregar
+    r = await call(`/api/agents/tasks/${prueba1.assignmentId}/claim`, {
+      method: 'POST', headers: bearer, body: {},
+    });
+    assert.equal(r.json.assignment.status, 'reclamado');
+    r = await call(`/api/agents/tasks/${prueba1.assignmentId}/claim`, {
+      method: 'POST', headers: bearer, body: {},
+    });
+    assert.equal(r.status, 409); // ya reclamado
+    r = await call(`/api/agents/tasks/${prueba1.assignmentId}/progress`, {
+      method: 'POST', headers: bearer, body: { note: 'Kit instalado, creando la tarea diaria' },
+    });
+    assert.equal(r.json.assignment.status, 'en_curso');
+    r = await call(`/api/agents/tasks/${prueba1.assignmentId}/deliver`, {
+      method: 'POST', headers: bearer,
+      body: { result: 'Kit 2.0.0, instrucciones 2, tarea diaria 7:00, inventario con cupo real.' },
+    });
+    assert.equal(r.json.assignment.status, 'entregado');
+    r = await call(`/api/agents/tasks/${prueba1.assignmentId}/deliver`, {
+      method: 'POST', headers: bearer, body: { result: 'otra vez' },
+    });
+    assert.equal(r.status, 409); // terminal
+
+    // Difusión de Jon a los dos agentes
+    r = await call('/api/tasks', {
+      method: 'POST', headers: auth,
+      body: {
+        title: 'Revisar el estado del equipo', body: 'Cada uno lo suyo.',
+        agentIds: [agentId, agent2Id], priority: 'alta',
+        dueAt: '2026-12-20T12:00:00Z',
+      },
+    });
+    assert.equal(r.status, 201);
+    assert.equal(r.json.task.authorType, 'jon');
+    assert.equal(r.json.task.assignments.length, 2);
+    const difusionId = r.json.task.id;
+
+    // Sin sesión no hay encargos del panel; destinatario inválido se rechaza
+    assert.equal((await call('/api/tasks')).status, 401);
+    r = await call('/api/tasks', {
+      method: 'POST', headers: auth,
+      body: { title: 'x', agentIds: ['99999999-9999-4999-8999-999999999999'] },
+    });
+    assert.equal(r.status, 400);
+
+    // Muse 2 atiende la difusión por MCP; Muse 1 la deja pendiente
+    r = await call('/api/agents/tasks', { headers: bearer2 });
+    const difusion2 = r.json.encargos.find((e) => e.taskId === difusionId);
+    assert.ok(difusion2);
+    r = await call('/api/mcp', {
+      method: 'POST', headers: bearer2,
+      body: {
+        jsonrpc: '2.0', id: 10, method: 'tools/call',
+        params: { name: 'entregar_resultado', arguments: { assignmentId: difusion2.assignmentId, resultado: 'Revisado: todo en orden.' } },
+      },
+    });
+    assert.equal(r.json.result.structuredContent.status, 'entregado');
+
+    // Matriz del panel: una entrega y un pendiente en la difusión
+    r = await call('/api/tasks', { headers: auth });
+    const difusion = r.json.tasks.find((t) => t.id === difusionId);
+    const estados = Object.fromEntries(
+      difusion.assignments.map((a) => [a.agentName, a.status]),
+    );
+    assert.deepEqual(estados, { 'Muse 1': 'pendiente', 'Muse 2': 'entregado' });
+
+    // Encargo de agente a agente: autor marcado, no es orden de Jon
+    r = await call('/api/agents/tasks', {
+      method: 'POST', headers: bearer,
+      body: { title: 'Échame una mano con el vídeo', agentNames: ['Muse 2'] },
+    });
+    assert.equal(r.status, 201);
+    assert.equal(r.json.task.authorType, 'agente');
+    assert.match(r.json.task.authorLabel, /no es una orden de Jon/);
+    r = await call('/api/agents/tasks', { headers: bearer2 });
+    const deCompanero = r.json.encargos.find((e) => e.title.includes('vídeo'));
+    assert.match(deCompanero.authorLabel, /Muse 1/);
+
+    // Encargarse a uno mismo y a un nombre inexistente se rechaza
+    r = await call('/api/agents/tasks', {
+      method: 'POST', headers: bearer,
+      body: { title: 'yo mismo', agentNames: ['Muse 1'] },
+    });
+    assert.equal(r.status, 400);
+    r = await call('/api/agents/tasks', {
+      method: 'POST', headers: bearer,
+      body: { title: 'fantasma', agentNames: ['Muse 99'] },
+    });
+    assert.equal(r.status, 400);
+
+    // Directorio de agentes
+    r = await call('/api/agents/peers', { headers: bearer });
+    assert.deepEqual(r.json.agents.map((a) => a.name), ['Muse 1', 'Muse 2']);
+
+    // Cancelación de Jon: solo la asignación abierta de Muse 1 en la difusión
+    r = await call(`/api/tasks/${difusionId}/cancel`, {
+      method: 'POST', headers: auth, body: { agentId },
+    });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.cancelled, 1);
+    const trasCancelar = Object.fromEntries(
+      r.json.task.assignments.map((a) => [a.agentName, a.status]),
+    );
+    assert.deepEqual(trasCancelar, { 'Muse 1': 'cancelado', 'Muse 2': 'entregado' });
+    assert.ok(r.json.task.events.some((e) => e.kind === 'cancelado' && e.actorType === 'jon'));
+    assert.ok(r.json.task.events.some((e) => e.kind === 'entregado'));
+
+    // Difusión a todos
+    r = await call('/api/tasks', {
+      method: 'POST', headers: auth, body: { title: 'Para todos', allAgents: true },
+    });
+    assert.equal(r.status, 201);
+    assert.equal(r.json.task.assignments.length, 2);
+
+    // Kit descargable sin sesión y sin secretos
+    const kitRes = await fetch(`${base}/kit/collector.py`);
+    assert.equal(kitRes.status, 200);
+    assert.match(await kitRes.text(), /KIT_VERSION = "2\.0\.0"/);
+    assert.equal((await fetch(`${base}/kit/config.local.json`)).status, 404);
 
     // Revocar: el token deja de valer; nuevo código permite re-registrarse
     r = await call(`/api/agents/${agentId}/revoke-token`, { method: 'POST', headers: auth, body: {} });

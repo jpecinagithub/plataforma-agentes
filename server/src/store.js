@@ -68,11 +68,74 @@ CREATE INDEX IF NOT EXISTS inventories_agent_created_idx ON inventories (agent_i
 CREATE TABLE IF NOT EXISTS signals (
   id TEXT PRIMARY KEY,
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL CHECK (kind IN ('alta', 'latido', 'inventario', 'mcp')),
+  kind TEXT NOT NULL CHECK (kind IN ('alta', 'latido', 'inventario', 'mcp', 'encargo')),
   detail JSONB,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS signals_agent_created_idx ON signals (agent_id, created_at DESC);
+
+-- Fase 2: encargos y difusión. Un encargo puede ir a varios agentes; cada
+-- destinatario tiene su asignación con su propio estado. El autor es Jon
+-- (panel) o un agente: un encargo de agente NO es una orden de Jon y el
+-- panel lo marca siempre.
+CREATE TABLE IF NOT EXISTS tasks (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  author_type TEXT NOT NULL CHECK (author_type IN ('jon', 'agente')),
+  author_agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+  priority TEXT NOT NULL DEFAULT 'normal'
+    CHECK (priority IN ('baja', 'normal', 'alta', 'urgente')),
+  due_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS tasks_created_idx ON tasks (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS task_assignments (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pendiente'
+    CHECK (status IN ('pendiente', 'reclamado', 'en_curso', 'entregado', 'fallado', 'cancelado')),
+  progress_note TEXT,
+  result_text TEXT,
+  error_text TEXT,
+  claimed_at TIMESTAMPTZ,
+  delivered_at TIMESTAMPTZ,
+  failed_at TIMESTAMPTZ,
+  cancelled_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (task_id, agent_id)
+);
+CREATE INDEX IF NOT EXISTS task_assignments_agent_idx
+  ON task_assignments (agent_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS task_assignments_task_idx
+  ON task_assignments (task_id);
+
+CREATE TABLE IF NOT EXISTS task_events (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  assignment_id TEXT REFERENCES task_assignments(id) ON DELETE CASCADE,
+  agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
+  actor_type TEXT NOT NULL CHECK (actor_type IN ('jon', 'agente', 'sistema')),
+  kind TEXT NOT NULL
+    CHECK (kind IN ('creado', 'reclamado', 'avance', 'entregado', 'fallado', 'cancelado')),
+  detail TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS task_events_task_idx ON task_events (task_id, created_at);
+
+-- En BD de Fase 1 la tabla signals ya existe con el CHECK antiguo: se
+-- amplía para admitir señales de encargo. Idempotente.
+DO $$
+BEGIN
+  ALTER TABLE signals DROP CONSTRAINT IF EXISTS signals_kind_check;
+  ALTER TABLE signals ADD CONSTRAINT signals_kind_check
+    CHECK (kind IN ('alta', 'latido', 'inventario', 'mcp', 'encargo'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 `;
 
 export async function createPool(databaseUrl) {
@@ -221,12 +284,20 @@ export function createStore(pool) {
       const { rows } = await pool.query(`
         SELECT a.*,
                inv.payload AS latest_inventory,
-               inv.created_at AS latest_inventory_received_at
+               inv.created_at AS latest_inventory_received_at,
+               COALESCE(tc.pending_tasks, 0)::int AS pending_tasks,
+               COALESCE(tc.active_tasks, 0)::int AS active_tasks
         FROM agents a
         LEFT JOIN LATERAL (
           SELECT payload, created_at FROM inventories
           WHERE agent_id = a.id ORDER BY created_at DESC LIMIT 1
         ) inv ON true
+        LEFT JOIN LATERAL (
+          SELECT
+            count(*) FILTER (WHERE status = 'pendiente') AS pending_tasks,
+            count(*) FILTER (WHERE status IN ('reclamado', 'en_curso')) AS active_tasks
+          FROM task_assignments WHERE agent_id = a.id
+        ) tc ON true
         ORDER BY lower(a.name)
       `);
       return rows;
@@ -315,6 +386,33 @@ export function createStore(pool) {
           'INSERT INTO signals (id, agent_id, kind) VALUES ($1, $2, $3)',
           [randomUUID(), agent.id, 'alta'],
         );
+        // Primera incorporación: tarea de prueba de ida y vuelta para que
+        // Jon verifique en el panel que el agente recoge, reclama y entrega.
+        if (!agent.enroll_used_at) {
+          const taskId = randomUUID();
+          await client.query(
+            `INSERT INTO tasks (id, title, body, author_type, priority)
+             VALUES ($1, $2, $3, 'jon', 'normal')`,
+            [taskId,
+              'Tarea de prueba de incorporación',
+              'Prueba de ida y vuelta del onboarding: reclama este encargo, '
+              + 'reporta un avance y entrégalo indicando la versión del kit y de '
+              + 'las instrucciones que has instalado, la hora de tu tarea diaria '
+              + 'y si tu primer inventario salió con cupo real o sin cupo. '
+              + 'Con eso Jon verifica tu alta en el panel.'],
+          );
+          const assignmentId = randomUUID();
+          await client.query(
+            'INSERT INTO task_assignments (id, task_id, agent_id) VALUES ($1, $2, $3)',
+            [assignmentId, taskId, agent.id],
+          );
+          await client.query(
+            `INSERT INTO task_events (id, task_id, assignment_id, agent_id, actor_type, kind, detail)
+             VALUES ($1, $2, $3, $4, 'sistema', 'creado', $5)`,
+            [randomUUID(), taskId, assignmentId, agent.id,
+              'Tarea de prueba creada al completar el alta.'],
+          );
+        }
         return rows[0];
       });
     },
@@ -390,6 +488,227 @@ export function createStore(pool) {
           [randomUUID(), agentId, 'inventario'],
         );
         return { agent: rows[0], inventoryId };
+      });
+    },
+
+    // ---------- Encargos (Fase 2) ----------
+
+    // Crea un encargo para uno o varios agentes. authorType: 'jon' (panel)
+    // o 'agente' (con authorAgentId). Los destinatarios deben existir y
+    // estar activos o pendientes de alta (para poder dejarle trabajo a un
+    // agente que aún no se ha incorporado); revocados no.
+    // Devuelve { task, assignments } o { error: 'agentes_no_validos', missing }.
+    async createTask({ title, body, priority, dueAt, agentIds, authorType, authorAgentId }) {
+      return withTransaction(async (client) => {
+        const found = await client.query(
+          "SELECT id, name, status FROM agents WHERE id = ANY($1::text[])",
+          [agentIds],
+        );
+        const validIds = new Set(
+          found.rows.filter((r) => r.status !== 'revocado').map((r) => r.id),
+        );
+        const missing = agentIds.filter((id) => !validIds.has(id));
+        if (missing.length > 0) return { error: 'agentes_no_validos', missing };
+
+        const taskId = randomUUID();
+        const { rows: taskRows } = await client.query(
+          `INSERT INTO tasks (id, title, body, author_type, author_agent_id, priority, due_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+          [taskId, title, body, authorType, authorAgentId || null, priority, dueAt],
+        );
+        const assignments = [];
+        for (const agentId of agentIds) {
+          const assignmentId = randomUUID();
+          const { rows } = await client.query(
+            `INSERT INTO task_assignments (id, task_id, agent_id)
+             VALUES ($1, $2, $3) RETURNING *`,
+            [assignmentId, taskId, agentId],
+          );
+          assignments.push(rows[0]);
+          await client.query(
+            `INSERT INTO task_events (id, task_id, assignment_id, agent_id, actor_type, kind)
+             VALUES ($1, $2, $3, $4, $5, 'creado')`,
+            [randomUUID(), taskId, assignmentId, agentId, authorType],
+          );
+        }
+        return { task: taskRows[0], assignments };
+      });
+    },
+
+    // Lista para el panel: encargos recientes con sus asignaciones.
+    async listTasks(limit = 100) {
+      const { rows: tasks } = await pool.query(
+        `SELECT t.*, a.name AS author_agent_name
+         FROM tasks t LEFT JOIN agents a ON a.id = t.author_agent_id
+         ORDER BY t.created_at DESC LIMIT $1`,
+        [limit],
+      );
+      if (tasks.length === 0) return [];
+      const { rows: assignments } = await pool.query(
+        `SELECT ta.*, ag.name AS agent_name
+         FROM task_assignments ta JOIN agents ag ON ag.id = ta.agent_id
+         WHERE ta.task_id = ANY($1::text[])
+         ORDER BY lower(ag.name)`,
+        [tasks.map((t) => t.id)],
+      );
+      const byTask = new Map(tasks.map((t) => [t.id, { task: t, assignments: [] }]));
+      for (const assignment of assignments) {
+        byTask.get(assignment.task_id)?.assignments.push(assignment);
+      }
+      return [...byTask.values()];
+    },
+
+    async getTask(id) {
+      const { rows: tasks } = await pool.query(
+        `SELECT t.*, a.name AS author_agent_name
+         FROM tasks t LEFT JOIN agents a ON a.id = t.author_agent_id
+         WHERE t.id = $1`,
+        [id],
+      );
+      if (tasks.length === 0) return null;
+      const { rows: assignments } = await pool.query(
+        `SELECT ta.*, ag.name AS agent_name
+         FROM task_assignments ta JOIN agents ag ON ag.id = ta.agent_id
+         WHERE ta.task_id = $1 ORDER BY lower(ag.name)`,
+        [id],
+      );
+      const { rows: events } = await pool.query(
+        `SELECT e.*, ag.name AS agent_name
+         FROM task_events e LEFT JOIN agents ag ON ag.id = e.agent_id
+         WHERE e.task_id = $1 ORDER BY e.created_at ASC`,
+        [id],
+      );
+      return { task: tasks[0], assignments, events };
+    },
+
+    // Encargos de un agente: abiertos siempre; cerrados solo los recientes.
+    async listAgentTasks(agentId) {
+      const { rows } = await pool.query(
+        `SELECT ta.*, t.title, t.body, t.author_type, t.author_agent_id,
+                t.priority, t.due_at, t.created_at AS task_created_at,
+                aa.name AS author_agent_name
+         FROM task_assignments ta
+         JOIN tasks t ON t.id = ta.task_id
+         LEFT JOIN agents aa ON aa.id = t.author_agent_id
+         WHERE ta.agent_id = $1
+           AND (ta.status IN ('pendiente', 'reclamado', 'en_curso')
+                OR ta.updated_at > now() - interval '7 days')
+         ORDER BY CASE t.priority
+                    WHEN 'urgente' THEN 0 WHEN 'alta' THEN 1
+                    WHEN 'normal' THEN 2 ELSE 3 END,
+                  t.created_at ASC`,
+        [agentId],
+      );
+      return rows;
+    },
+
+    // Directorio mínimo para que un agente encargue a otro por nombre.
+    async listPeers() {
+      const { rows } = await pool.query(
+        `SELECT id, name, role, status FROM agents
+         WHERE status = 'activo' ORDER BY lower(name)`,
+      );
+      return rows;
+    },
+
+    // Transición de una asignación por su propio agente. Solo puede tocar
+    // las suyas: si la asignación es de otro, devuelve null (no existe
+    // para él). Devuelve { assignment } o { error: 'estado_no_valido', status }.
+    async transitionAssignment({ assignmentId, agentId, action, note, result, errorText }) {
+      return withTransaction(async (client) => {
+        const found = await client.query(
+          'SELECT * FROM task_assignments WHERE id = $1 AND agent_id = $2 FOR UPDATE',
+          [assignmentId, agentId],
+        );
+        if (found.rowCount === 0) return null;
+        const current = found.rows[0];
+        const terminal = ['entregado', 'fallado', 'cancelado'].includes(current.status);
+        if (terminal) return { error: 'estado_no_valido', status: current.status };
+
+        let sql;
+        let params;
+        let eventKind;
+        let eventDetail = null;
+        if (action === 'reclamar') {
+          if (current.status !== 'pendiente') {
+            return { error: 'estado_no_valido', status: current.status };
+          }
+          sql = `UPDATE task_assignments
+                 SET status = 'reclamado', claimed_at = now(), updated_at = now()
+                 WHERE id = $1 RETURNING *`;
+          params = [assignmentId];
+          eventKind = 'reclamado';
+        } else if (action === 'avance') {
+          sql = `UPDATE task_assignments
+                 SET status = 'en_curso', progress_note = $2,
+                     claimed_at = COALESCE(claimed_at, now()), updated_at = now()
+                 WHERE id = $1 RETURNING *`;
+          params = [assignmentId, note];
+          eventKind = 'avance';
+          eventDetail = note;
+        } else if (action === 'entregar') {
+          sql = `UPDATE task_assignments
+                 SET status = 'entregado', result_text = $2,
+                     claimed_at = COALESCE(claimed_at, now()),
+                     delivered_at = now(), updated_at = now()
+                 WHERE id = $1 RETURNING *`;
+          params = [assignmentId, result];
+          eventKind = 'entregado';
+          eventDetail = result;
+        } else if (action === 'fallar') {
+          sql = `UPDATE task_assignments
+                 SET status = 'fallado', error_text = $2,
+                     failed_at = now(), updated_at = now()
+                 WHERE id = $1 RETURNING *`;
+          params = [assignmentId, errorText];
+          eventKind = 'fallado';
+          eventDetail = errorText;
+        } else {
+          return { error: 'accion_no_valida', status: current.status };
+        }
+        const { rows } = await client.query(sql, params);
+        await client.query(
+          `INSERT INTO task_events (id, task_id, assignment_id, agent_id, actor_type, kind, detail)
+           VALUES ($1, $2, $3, $4, 'agente', $5, $6)`,
+          [randomUUID(), current.task_id, assignmentId, agentId, eventKind, eventDetail],
+        );
+        await client.query(
+          "UPDATE agents SET last_seen_at = now(), updated_at = now() WHERE id = $1",
+          [agentId],
+        );
+        await client.query(
+          "UPDATE tasks SET updated_at = now() WHERE id = $1",
+          [current.task_id],
+        );
+        return { assignment: rows[0] };
+      });
+    },
+
+    // Cancelación desde el panel (Jon): una asignación o todas las abiertas
+    // del encargo. Devuelve el nº de asignaciones canceladas o null si el
+    // encargo no existe.
+    async cancelTask(id, agentId = null) {
+      return withTransaction(async (client) => {
+        const task = await client.query('SELECT id FROM tasks WHERE id = $1', [id]);
+        if (task.rowCount === 0) return null;
+        const { rows } = await client.query(
+          `UPDATE task_assignments
+           SET status = 'cancelado', cancelled_at = now(), updated_at = now()
+           WHERE task_id = $1
+             AND status IN ('pendiente', 'reclamado', 'en_curso')
+             AND ($2::text IS NULL OR agent_id = $2)
+           RETURNING *`,
+          [id, agentId],
+        );
+        for (const assignment of rows) {
+          await client.query(
+            `INSERT INTO task_events (id, task_id, assignment_id, agent_id, actor_type, kind)
+             VALUES ($1, $2, $3, $4, 'jon', 'cancelado')`,
+            [randomUUID(), id, assignment.id, assignment.agent_id],
+          );
+        }
+        await client.query("UPDATE tasks SET updated_at = now() WHERE id = $1", [id]);
+        return rows.length;
       });
     },
   };

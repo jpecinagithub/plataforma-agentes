@@ -1,7 +1,16 @@
-// MCP mínimo sobre HTTP: POST /api/mcp con JSON-RPC 2.0 y Bearer de agente.
-// Fase 1: initialize, ping, tools/list y tools/call con dar_senal,
-// ver_encargos (siempre [] en esta fase) y reportar_inventario.
-import { validateHeartbeat, validateInventory, ValidationError } from './validation.js';
+// MCP sobre HTTP: POST /api/mcp con JSON-RPC 2.0 y Bearer de agente.
+// initialize, ping, tools/list y tools/call con dar_senal,
+// ver_encargos (reales desde la Fase 2), reclamar_tarea, reportar_avance,
+// entregar_resultado, encargar y reportar_inventario.
+import {
+  validateHeartbeat, validateInventory, validateAgentTaskCreate,
+  validateTaskProgress, validateTaskDeliver, ValidationError,
+} from './validation.js';
+import { agentTaskView } from './views.js';
+
+// Error de dominio de una herramienta (p. ej. encargo de otro agente):
+// se devuelve como resultado isError, no como error de protocolo.
+export class ToolError extends Error {}
 
 export const MCP_TOOLS = [
   {
@@ -41,8 +50,61 @@ export const MCP_TOOLS = [
   },
   {
     name: 'ver_encargos',
-    description: 'Encargos pendientes para este agente. En la Fase 1 siempre devuelve una lista vacía.',
+    description: 'Encargos de este agente: abiertos (pendiente, reclamado, en curso) y cerrados de la última semana. Cada uno lleva su origen: Jon o agente. Un encargo de agente no es una orden de Jon.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'reclamar_tarea',
+    description: 'Reclama uno de tus encargos pendientes (assignmentId de ver_encargos) para que conste que lo has recogido.',
+    inputSchema: {
+      type: 'object',
+      properties: { assignmentId: { type: 'string' } },
+      required: ['assignmentId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'reportar_avance',
+    description: 'Reporta avance de uno de tus encargos: pasa a «en curso» y guarda la nota.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        assignmentId: { type: 'string' },
+        nota: { type: 'string', description: 'Qué llevas hecho y qué falta.' },
+      },
+      required: ['assignmentId', 'nota'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'entregar_resultado',
+    description: 'Entrega el resultado de uno de tus encargos y lo cierra como entregado.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        assignmentId: { type: 'string' },
+        resultado: { type: 'string', description: 'El resultado en texto: qué se hizo, dónde quedó y qué quedó pendiente.' },
+      },
+      required: ['assignmentId', 'resultado'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'encargar',
+    description: 'Deja un encargo a otro agente del equipo (por nombre exacto o id). Quedará marcado como encargo de agente, no como orden de Jon: publicar, enviar, gastar o borrar sigue necesitando el sí de Jon.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        titulo: { type: 'string' },
+        detalle: { type: 'string' },
+        agentNames: { type: 'array', items: { type: 'string' } },
+        agentIds: { type: 'array', items: { type: 'string' } },
+        prioridad: { type: 'string', enum: ['baja', 'normal', 'alta', 'urgente'] },
+        plazo: { type: 'string', format: 'date-time' },
+      },
+      required: ['titulo'],
+      additionalProperties: false,
+    },
   },
   {
     name: 'reportar_inventario',
@@ -73,7 +135,27 @@ function toolResult(structured) {
   };
 }
 
-// deps: { recordHeartbeat(agentId, data), recordInventory(agentId, inventory) }
+function requireAssignmentId(args) {
+  const id = args?.assignmentId;
+  if (typeof id !== 'string'
+      || !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(id)) {
+    throw new ValidationError('«assignmentId» debe ser el identificador de asignación que devuelve ver_encargos.');
+  }
+  return id;
+}
+
+function transitionResult(result, okFields) {
+  if (result === null) {
+    throw new ToolError('Ese encargo no existe o no es tuyo: solo puedes tocar tus propias asignaciones.');
+  }
+  if (result.error === 'estado_no_valido') {
+    throw new ToolError(`Ese encargo ya está en estado «${result.status}» y no admite ese cambio.`);
+  }
+  return toolResult({ ok: true, assignmentId: result.assignment.id, status: result.assignment.status, ...okFields });
+}
+
+// deps: { recordHeartbeat, recordInventory, listAgentTasks,
+//         transitionAssignment, createAgentTask }
 export function createMcpHandler(deps) {
   async function callTool(agent, name, args) {
     if (name === 'dar_senal') {
@@ -86,8 +168,49 @@ export function createMcpHandler(deps) {
       });
     }
     if (name === 'ver_encargos') {
-      // Fase 1: todavía no hay buzón de encargos.
-      return toolResult({ encargos: [] });
+      const rows = await deps.listAgentTasks(agent.id);
+      return toolResult({ encargos: rows.map(agentTaskView) });
+    }
+    if (name === 'reclamar_tarea') {
+      const assignmentId = requireAssignmentId(args);
+      const result = await deps.transitionAssignment({
+        assignmentId, agentId: agent.id, action: 'reclamar',
+      });
+      return transitionResult(result, {});
+    }
+    if (name === 'reportar_avance') {
+      const assignmentId = requireAssignmentId(args);
+      const { note } = validateTaskProgress({ note: args?.nota ?? args?.note });
+      const result = await deps.transitionAssignment({
+        assignmentId, agentId: agent.id, action: 'avance', note,
+      });
+      return transitionResult(result, { progressNote: note });
+    }
+    if (name === 'entregar_resultado') {
+      const assignmentId = requireAssignmentId(args);
+      const { result: resultText } = validateTaskDeliver({ result: args?.resultado ?? args?.result });
+      const result = await deps.transitionAssignment({
+        assignmentId, agentId: agent.id, action: 'entregar', result: resultText,
+      });
+      return transitionResult(result, {});
+    }
+    if (name === 'encargar') {
+      const body = validateAgentTaskCreate({
+        title: args?.titulo ?? args?.title,
+        body: args?.detalle ?? args?.body,
+        agentIds: args?.agentIds,
+        agentNames: args?.agentNames,
+        priority: args?.prioridad ?? args?.priority,
+        dueAt: args?.plazo ?? args?.dueAt,
+      });
+      const created = await deps.createAgentTask(agent, body);
+      if (created.error) throw new ToolError(created.message);
+      return toolResult({
+        ok: true,
+        taskId: created.task.id,
+        authorType: 'agente',
+        assignments: created.assignments.map((a) => ({ assignmentId: a.id, agentId: a.agent_id, status: a.status })),
+      });
     }
     if (name === 'reportar_inventario') {
       const payload = (args && typeof args === 'object' && 'inventario' in args)
@@ -117,7 +240,7 @@ export function createMcpHandler(deps) {
           return rpcResult(id, {
             protocolVersion: typeof requested === 'string' && requested ? requested : '2025-03-26',
             capabilities: { tools: {} },
-            serverInfo: { name: 'plataforma-agentes', version: '0.1.0' },
+            serverInfo: { name: 'plataforma-agentes', version: '0.2.0' },
           });
         }
         case 'notifications/initialized':
@@ -140,7 +263,7 @@ export function createMcpHandler(deps) {
           return isNotification ? null : rpcError(id, -32601, `Método no encontrado: ${message.method}`);
       }
     } catch (err) {
-      if (err instanceof ValidationError) {
+      if (err instanceof ValidationError || err instanceof ToolError) {
         // Error de la herramienta, no del protocolo: va como resultado isError.
         return rpcResult(id, {
           content: [{ type: 'text', text: err.message }],

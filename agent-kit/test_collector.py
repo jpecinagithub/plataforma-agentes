@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests del kit del agente v1. Ejecutar: python3 -m unittest -v
+"""Tests del kit del agente v2. Ejecutar: python3 -m unittest -v
 
 Sin red y sin secretos reales: todo corre sobre un workspace temporal
 con nombres de pinta secreta inventados.
@@ -83,8 +83,8 @@ class WorkspaceFixture(unittest.TestCase):
 class InventoryTests(WorkspaceFixture):
     def test_structure_and_versions(self):
         inv = self.inventory()
-        self.assertEqual(inv["kit_version"], "1.0.0")
-        self.assertEqual(inv["instructions_version"], 1)
+        self.assertEqual(inv["kit_version"], "2.0.0")
+        self.assertEqual(inv["instructions_version"], 2)
         self.assertTrue(inv["hostname"])
         for key in ("os", "cpu", "memory", "disk", "software",
                     "connectors", "skills", "scheduled_tasks",
@@ -226,6 +226,84 @@ class EnrollAndReportTests(WorkspaceFixture):
         err = collector.HttpError("HTTP 401: token TOKEN-FALSO-123 mal")
         self.assertNotIn("TOKEN-FALSO-123",
                          collector.scrub(err, "TOKEN-FALSO-123"))
+
+
+class TaskCommandTests(WorkspaceFixture):
+    """Encargos del kit sin red: HTTP simulado, token nunca impreso."""
+
+    def _args(self, **over):
+        base = dict(workspace=str(self.ws), config=None, base_url=None,
+                    timeout=5.0, json=False, assignment_id="asig-1",
+                    note=None, result=None, result_file=None, error=None,
+                    to=None, title=None, body=None, priority="normal",
+                    due=None)
+        base.update(over)
+        return type("Args", (), base)()
+
+    def _config(self):
+        config = Path(self.tmp.name) / "config.local.json"
+        collector.write_config(config, {
+            "base_url": collector.DEFAULT_BASE_URL,
+            "agent_id": "agente-test", "token": "TOKEN-FALSO-123"})
+        return str(config)
+
+    def test_tasks_lists_open_with_origin(self):
+        encargos = {"encargos": [{
+            "assignmentId": "asig-1", "title": "Prueba", "body": "detalle",
+            "authorLabel": "Jon", "priority": "alta", "dueAt": None,
+            "status": "pendiente", "progressNote": None,
+            "resultText": None, "errorText": None}]}
+        with mock.patch.object(collector, "http_get_json",
+                               return_value=(200, encargos)) as get:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                collector.cmd_tasks(self._args(config=self._config()))
+        self.assertTrue(get.call_args[0][0].endswith("/api/agents/tasks"))
+        self.assertEqual(get.call_args[1]["token"], "TOKEN-FALSO-123")
+        printed = out.getvalue()
+        self.assertIn("PENDIENTE", printed)
+        self.assertIn("asig-1", printed)
+        self.assertIn("de Jon", printed)
+        self.assertNotIn("TOKEN-FALSO-123", printed)
+
+    def test_claim_progress_deliver_fail_paths(self):
+        ok = (200, {"assignment": {"id": "asig-1", "status": "reclamado"}})
+        with mock.patch.object(collector, "http_post_json",
+                               return_value=ok) as post:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                collector.cmd_claim(self._args(config=self._config()))
+                collector.cmd_progress(self._args(
+                    config=self._config(), note="voy"))
+                collector.cmd_deliver(self._args(
+                    config=self._config(), result="hecho"))
+                collector.cmd_fail(self._args(
+                    config=self._config(), error="no pude"))
+        urls = [c[0][0] for c in post.call_args_list]
+        self.assertTrue(urls[0].endswith("/api/agents/tasks/asig-1/claim"))
+        self.assertTrue(urls[1].endswith("/api/agents/tasks/asig-1/progress"))
+        self.assertTrue(urls[2].endswith("/api/agents/tasks/asig-1/deliver"))
+        self.assertTrue(urls[3].endswith("/api/agents/tasks/asig-1/fail"))
+        payloads = [c[0][1] for c in post.call_args_list]
+        self.assertEqual(payloads[1], {"note": "voy"})
+        self.assertEqual(payloads[2], {"result": "hecho"})
+        self.assertEqual(payloads[3], {"error": "no pude"})
+        self.assertNotIn("TOKEN-FALSO-123", out.getvalue())
+
+    def test_assign_marks_agent_author(self):
+        resp = {"task": {"assignments": [
+            {"agentId": "x", "agentName": "Muse 2"}]}}
+        with mock.patch.object(collector, "http_post_json",
+                               return_value=(201, resp)) as post:
+            out = io.StringIO()
+            with redirect_stdout(out):
+                collector.cmd_assign(self._args(
+                    config=self._config(), to="Muse 2",
+                    title="Ayuda", body="detalle"))
+        url, payload = post.call_args[0]
+        self.assertTrue(url.endswith("/api/agents/tasks"))
+        self.assertEqual(payload["agentNames"], ["Muse 2"])
+        self.assertIn("no como orden de Jon", out.getvalue())
 
 
 if __name__ == "__main__":

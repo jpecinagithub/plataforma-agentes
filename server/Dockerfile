@@ -14,6 +14,7 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
 
 COPY --chown=node:node src ./src
 COPY --chown=node:node public ./public
+COPY --chown=node:node kit ./kit
 RUN chmod -R a+rX /app
 
 USER node

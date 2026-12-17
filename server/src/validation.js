@@ -310,6 +310,108 @@ function validateNamedList(v, campo, maxItems, extraKeys = []) {
   });
 }
 
+// ---------- Encargos (Fase 2) ----------
+
+export const TASK_PRIORITIES = ['baja', 'normal', 'alta', 'urgente'];
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+function validatePriority(v) {
+  if (v === undefined || v === null || v === '') return 'normal';
+  if (!TASK_PRIORITIES.includes(v)) {
+    fail(`«priority» debe ser una de: ${TASK_PRIORITIES.join(', ')}.`);
+  }
+  return v;
+}
+
+function validateAgentIds(v, campo = 'agentIds') {
+  if (!Array.isArray(v) || v.length === 0) {
+    fail(`«${campo}» debe ser una lista con al menos un agente.`);
+  }
+  if (v.length > 50) fail(`«${campo}» supera el máximo de 50 agentes.`);
+  const ids = [];
+  for (const id of v) {
+    if (typeof id !== 'string' || !UUID_RE.test(id)) {
+      fail(`«${campo}» contiene un identificador de agente no válido.`);
+    }
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+// Encargo desde el panel (Jon): destinatarios por id o todos.
+export function validateTaskCreate(body) {
+  requireObject(body, 'cuerpo');
+  rejectUnknownKeys(body, ['title', 'body', 'agentIds', 'allAgents', 'priority', 'dueAt'], 'encargo');
+  const allAgents = optBool(body.allAgents, 'allAgents') === true;
+  return {
+    title: reqString(body.title, 'title', { min: 1, max: 200 }),
+    body: optString(body.body, 'body', 20000) || '',
+    agentIds: allAgents ? null : validateAgentIds(body.agentIds),
+    allAgents,
+    priority: validatePriority(body.priority),
+    dueAt: optIsoDate(body.dueAt, 'dueAt'),
+  };
+}
+
+// Encargo desde un agente: destinatarios por id o por nombre exacto.
+export function validateAgentTaskCreate(body) {
+  requireObject(body, 'cuerpo');
+  rejectUnknownKeys(body, ['title', 'body', 'agentIds', 'agentNames', 'priority', 'dueAt'], 'encargo');
+  const hasIds = body.agentIds !== undefined && body.agentIds !== null;
+  const hasNames = body.agentNames !== undefined && body.agentNames !== null;
+  if (hasIds === hasNames) {
+    fail('Indica los destinatarios con «agentIds» o con «agentNames», uno de los dos.');
+  }
+  let agentNames = null;
+  if (hasNames) {
+    if (!Array.isArray(body.agentNames) || body.agentNames.length === 0 || body.agentNames.length > 50) {
+      fail('«agentNames» debe ser una lista con al menos un nombre.');
+    }
+    agentNames = [];
+    for (const n of body.agentNames) {
+      const name = reqString(n, 'agentNames[]', { min: 1, max: 80 });
+      if (!agentNames.some((x) => x.toLowerCase() === name.toLowerCase())) agentNames.push(name);
+    }
+  }
+  return {
+    title: reqString(body.title, 'title', { min: 1, max: 200 }),
+    body: optString(body.body, 'body', 20000) || '',
+    agentIds: hasIds ? validateAgentIds(body.agentIds) : null,
+    agentNames,
+    priority: validatePriority(body.priority),
+    dueAt: optIsoDate(body.dueAt, 'dueAt'),
+  };
+}
+
+export function validateTaskProgress(body) {
+  requireObject(body, 'cuerpo');
+  rejectUnknownKeys(body, ['note'], 'avance');
+  return { note: reqString(body.note, 'note', { min: 1, max: 5000 }) };
+}
+
+export function validateTaskDeliver(body) {
+  requireObject(body, 'cuerpo');
+  rejectUnknownKeys(body, ['result'], 'entrega');
+  return { result: reqString(body.result, 'result', { min: 1, max: 50000 }) };
+}
+
+export function validateTaskFail(body) {
+  requireObject(body, 'cuerpo');
+  rejectUnknownKeys(body, ['error'], 'fallo');
+  return { error: reqString(body.error, 'error', { min: 1, max: 5000 }) };
+}
+
+export function validateTaskCancel(body) {
+  if (body === undefined || body === null) return { agentId: null };
+  requireObject(body, 'cuerpo');
+  rejectUnknownKeys(body, ['agentId'], 'cancelación');
+  if (body.agentId === undefined || body.agentId === null) return { agentId: null };
+  if (typeof body.agentId !== 'string' || !UUID_RE.test(body.agentId)) {
+    fail('«agentId» no es un identificador válido.');
+  }
+  return { agentId: body.agentId };
+}
+
 export function validateInventory(body) {
   requireObject(body, 'inventario');
   rejectUnknownKeys(body, [
