@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plataforma de agentes</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>Plataforma de agentes</h1>
+        <p>Mapa, inventario y salud del equipo</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="adminName" class="admin-name" hidden></span>
+      <button id="refreshBtn" class="btn btn-ghost" type="button" hidden>Actualizar</button>
+      <button id="logoutBtn" class="btn btn-ghost" type="button" hidden>Salir</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <!-- Setup inicial / login -->
+    <section id="authView" class="auth-card" hidden>
+      <h2 id="authTitle">Iniciar sesión</h2>
+      <p id="authIntro" class="muted"></p>
+      <p id="authWarning" class="alert" hidden></p>
+      <form id="authForm" novalidate>
+        <label id="setupCodeField" hidden>
+          Código de setup
+          <input id="setupCode" type="password" autocomplete="one-time-code"
+                 placeholder="El código temporal de arranque">
+        </label>
+        <label>
+          Usuario
+          <input id="username" type="text" autocomplete="username" required>
+        </label>
+        <label>
+          Contraseña
+          <input id="password" type="password" autocomplete="current-password" required>
+          <small id="passwordHint" class="muted" hidden>Mínimo 12 caracteres. Será la contraseña del administrador.</small>
+        </label>
+        <p id="authError" class="form-error" role="alert" hidden></p>
+        <button id="authSubmit" class="btn btn-primary btn-block" type="submit">Entrar</button>
+      </form>
+    </section>
+
+    <!-- Panel principal -->
+    <section id="mainView" hidden>
+      <div id="summary" class="summary" aria-label="Resumen del equipo"></div>
+
+      <div id="mapaView">
+        <div class="section-head">
+          <h2>Mapa de agentes</h2>
+          <p class="muted">Verde: señal hoy · Ámbar: ayer · Rojo: hace 2 días o más, o nunca. Días naturales de Madrid.</p>
+        </div>
+        <div id="agentGrid" class="agent-grid"></div>
+
+        <div class="section-head">
+          <h2>Inventario comparado</h2>
+          <p class="muted">Qué software tiene cada agente según su último inventario reportado.</p>
+        </div>
+        <div class="compare-controls">
+          <input id="softwareSearch" type="search" placeholder="Buscar software… (p. ej. Godot, Playwright)" aria-label="Buscar software">
+          <select id="softwareList" aria-label="Lista de software">
+            <option value="todas">De serie + instalado por el usuario</option>
+            <option value="deSerie">Solo de serie</option>
+            <option value="instaladoPorUsuario">Solo instalado por el usuario</option>
+          </select>
+        </div>
+        <div id="compareTable" class="table-scroll"></div>
+
+        <div class="section-head">
+          <h2>Dar de alta un agente</h2>
+          <p class="muted">Al crearlo se genera un código de alta de un solo uso. Se muestra una única vez: pégalo en ese agente para que se registre y reciba su token.</p>
+        </div>
+        <form id="createAgentForm" class="card form-grid">
+          <label>
+            Nombre
+            <input id="agentName" type="text" required maxlength="80" placeholder="Muse 1">
+          </label>
+          <label>
+            Rol
+            <input id="agentRole" type="text" maxlength="120" placeholder="Coordinador, vídeo, datos…">
+          </label>
+          <label>
+            Etiquetas (separadas por comas)
+            <input id="agentTags" type="text" placeholder="código, vídeo">
+          </label>
+          <div class="form-actions">
+            <button class="btn btn-primary" type="submit">Crear agente y generar código</button>
+          </div>
+          <p id="createAgentError" class="form-error" role="alert" hidden></p>
+        </form>
+      </div>
+
+      <div id="detailView" hidden></div>
+    </section>
+
+    <p id="loading" class="muted center">Cargando…</p>
+  </main>
+
+  <!-- Código de un solo uso: se muestra una vez -->
+  <div id="codeModal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="codeModalTitle">
+      <h2 id="codeModalTitle">Código de alta</h2>
+      <p id="codeModalText" class="muted"></p>
+      <div class="code-row">
+        <input id="codeValue" type="text" readonly aria-label="Código de alta de un solo uso">
+        <button id="copyCodeBtn" class="btn btn-primary" type="button">Copiar</button>
+      </div>
+      <p class="alert">Este código se muestra una sola vez y caduca. En el servidor solo queda su hash: si lo pierdes, genera otro desde la tarjeta del agente.</p>
+      <button id="closeCodeBtn" class="btn btn-block" type="button">Ya lo he guardado, cerrar</button>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
