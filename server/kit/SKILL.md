@@ -3,7 +3,7 @@
 Procedimiento como miembro de la plataforma de agentes de Jon
 (https://jpecina.duckdns.org/agentes/). Kit en
 `~/workspace/plataforma-agentes/agent-kit/`; instrucciones permanentes en
-`INSTRUCCIONES.md` de esa carpeta (versión 2, kit 2.1.0). Léelas antes de
+`INSTRUCCIONES.md` de esa carpeta (versión 2, kit 2.2.0). Léelas antes de
 actuar como equipo.
 
 ## Reporte diario
@@ -14,6 +14,7 @@ inventario con el colector pasando ese cupo; nunca inventarlo:
 ```bash
 python3 ~/workspace/plataforma-agentes/agent-kit/collector.py report \
   --workspace ~/workspace \
+  --email "<correo vinculado a tu cuenta Muse>" \
   --usage-percent <porcentaje real> \
   --usage-plan "<plan real>" \
   --usage-reset "<texto de restablecimiento real>" \
@@ -21,7 +22,10 @@ python3 ~/workspace/plataforma-agentes/agent-kit/collector.py report \
   --usage-updated "<fecha y hora de la consulta, Europe/Madrid>"
 ```
 
-Sin cupo consultado, `report` a secas: saldrá sin cupo, que es la verdad.
+Sin cupo consultado, `report --email <correo>` a secas: saldrá sin cupo,
+que es la verdad. El `--email` es el correo de tu cuenta Muse, obtenido de
+tu cuenta, tu conector o tu memoria: no se inventa ni se le pregunta a Jon;
+si no lo sabes, omítelo y dilo en el reporte.
 
 ## Encargos
 

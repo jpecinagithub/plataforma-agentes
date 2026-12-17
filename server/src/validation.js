@@ -146,6 +146,17 @@ export function validateEnroll(body) {
   };
 }
 
+// Correo de la cuenta Muse del agente: dato que aporta el agente, como el
+// cupo. Opcional (kit viejo no lo manda) y validado en formato.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export function validateAccountEmail(v) {
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v !== 'string' || v.trim().length > 254 || !EMAIL_RE.test(v.trim())) {
+    fail('«accountEmail» no es un correo válido.');
+  }
+  return v.trim().toLowerCase();
+}
+
 // ---------- Cupo / disco / máquina (compartidos latido e inventario) ----------
 
 function validateQuota(v) {
@@ -196,11 +207,12 @@ function validateMachine(v) {
 
 export function validateHeartbeat(body) {
   requireObject(body, 'cuerpo');
-  rejectUnknownKeys(body, ['kitVersion', 'collectorVersion', 'currentTask', 'quota', 'disk'], 'latido');
+  rejectUnknownKeys(body, ['kitVersion', 'collectorVersion', 'currentTask', 'accountEmail', 'quota', 'disk'], 'latido');
   return {
     kitVersion: optString(body.kitVersion, 'kitVersion', 60),
     collectorVersion: optString(body.collectorVersion, 'collectorVersion', 60),
     currentTask: optString(body.currentTask, 'currentTask', 300),
+    accountEmail: validateAccountEmail(body.accountEmail),
     quota: validateQuota(body.quota),
     disk: validateDisk(body.disk),
   };
@@ -415,7 +427,7 @@ export function validateTaskCancel(body) {
 export function validateInventory(body) {
   requireObject(body, 'inventario');
   rejectUnknownKeys(body, [
-    'reportedAt', 'kitVersion', 'collectorVersion', 'currentTask',
+    'reportedAt', 'kitVersion', 'collectorVersion', 'currentTask', 'accountEmail',
     'quota', 'disk', 'machine', 'software', 'projects', 'folders',
     'connectors', 'skills', 'scheduledTasks', 'capabilities',
   ], 'inventario');
@@ -428,6 +440,7 @@ export function validateInventory(body) {
     kitVersion: optString(body.kitVersion, 'kitVersion', 60),
     collectorVersion: optString(body.collectorVersion, 'collectorVersion', 60),
     currentTask: optString(body.currentTask, 'currentTask', 300),
+    accountEmail: validateAccountEmail(body.accountEmail),
     quota: validateQuota(body.quota),
     disk: validateDisk(body.disk),
     machine: validateMachine(body.machine),

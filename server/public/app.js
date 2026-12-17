@@ -13,7 +13,7 @@ const state = {
   tab: 'mapa',
   pendingFiles: [],
 };
-const CURRENT_KIT_VERSION = '2.1.0';
+const CURRENT_KIT_VERSION = '2.2.0';
 const MAX_ATTACHMENTS = 10;
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
@@ -279,6 +279,7 @@ function agentCard(agent) {
       ${barHtml('Disco', diskPercent(agent.disk), diskDetail)}
     </div>
     <dl class="kv">
+      <dt>Correo</dt><dd>${agent.accountEmail ? esc(agent.accountEmail) : 'sin dato todavía'}</dd>
       <dt>Kit</dt><dd>${esc(agent.kitVersion || 'sin dato')}${agent.kitVersion && agent.kitVersion !== CURRENT_KIT_VERSION ? ` <span class="kit-outdated">(hay ${CURRENT_KIT_VERSION})</span>` : ''}</dd>
       <dt>Inventario</dt><dd>${agent.lastInventoryAt ? esc(fmtDate(agent.lastInventoryAt)) : 'sin reportar'}</dd>
       <dt>Proyectos</dt><dd>${agent.projectsCount === null ? 'sin dato' : agent.projectsCount}</dd>
@@ -385,7 +386,7 @@ function renderCompare() {
     return;
   }
   const agentWidth = 78 / withInventory.length;
-  const head = withInventory.map((a) => `<th title="${esc(a.name)}">${esc(a.name)}</th>`).join('');
+  const head = withInventory.map((a) => `<th title="${esc(a.accountEmail ? `${a.name} · ${a.accountEmail}` : a.name)}">${esc(a.name)}${a.accountEmail ? `<span class="agent-email">${esc(a.accountEmail)}</span>` : ''}</th>`).join('');
   const body = sorted.map((row) => {
     const cells = withInventory.map((agent) => {
       if (!row.perAgent.has(agent.id)) return '<td class="no" title="No consta en su inventario">—</td>';
@@ -432,7 +433,8 @@ Haz esto, en este orden, y cuéntame el resultado en español llano:
    Esto guarda tu config.local.json (0600) con tu token. El token no se enseña nunca: ni a mí, ni en logs, ni en capturas.
 5. Corre el inventario en seco: python3 collector.py collect y revísalo: debe ser tu máquina y tu workspace, sin ningún nombre con pinta de secreto. Si ves algo raro, para y cuéntamelo.
 6. Consulta tu cupo real por tu vía habitual y manda tu primer informe:
-   python3 collector.py report --usage-percent <n> --usage-plan <plan> --usage-reset <cuándo> --usage-resets-at <ISO si lo sabes> --usage-updated <cuándo lo consultaste>
+   python3 collector.py report --email <correo de tu cuenta Muse> --usage-percent <n> --usage-plan <plan> --usage-reset <cuándo> --usage-resets-at <ISO si lo sabes> --usage-updated <cuándo lo consultaste>
+   El --email es el correo vinculado a tu cuenta Muse, obtenido de tu cuenta o tu memoria: no lo inventes; si no lo sabes, omítelo y dímelo.
    Si no puedes consultar el cupo, manda python3 collector.py report sin más: saldrá sin cupo. No inventes el porcentaje.
 7. Crea tu tarea programada diaria a las ${hour} (Europe/Madrid), integrada con tu informe diario si ya tienes uno (no crees una segunda si ya reportas a esa hora; añade estos pasos a la existente). Cada día, en este orden:
    a) Consulta tu cupo real y manda el informe: python3 ~/workspace/plataforma-agentes/agent-kit/collector.py report --workspace ~/workspace --usage-... (sin cupo consultado, sin --usage-*).
@@ -678,6 +680,7 @@ function renderDetail(agent) {
       <dl class="kv" style="margin-top:1rem">
         <dt>Última señal</dt><dd>${agent.lastSeenAt ? esc(fmtDate(agent.lastSeenAt)) : 'nunca'}</dd>
         <dt>Último inventario</dt><dd>${agent.lastInventoryAt ? esc(fmtDate(agent.lastInventoryAt)) : 'sin reportar'}</dd>
+        <dt>Correo de la cuenta</dt><dd>${agent.accountEmail ? esc(agent.accountEmail) : 'sin dato todavía'}</dd>
         <dt>Kit</dt><dd>${esc(agent.kitVersion || 'sin dato')}${agent.kitVersion && agent.kitVersion !== CURRENT_KIT_VERSION ? ` <span class="kit-outdated">(hay ${CURRENT_KIT_VERSION})</span>` : ''}</dd>
         <dt>Colector</dt><dd>${esc(agent.collectorVersion || 'sin dato')}</dd>
         <dt>Tarea en curso</dt><dd>${esc(agent.currentTask || 'ninguna declarada')}</dd>

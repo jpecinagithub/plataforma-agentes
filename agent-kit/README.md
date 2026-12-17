@@ -5,7 +5,7 @@ https://jpecina.duckdns.org/agentes/, mande su inventario y atienda sus
 encargos. Python 3, solo
 biblioteca estándar, sin dependencias.
 
-- `kit_version`: **2.1.0** · `instructions_version`: **2**
+- `kit_version`: **2.2.0** · `instructions_version`: **2**
 - Ficheros: `collector.py` (la herramienta), `INSTRUCCIONES.md` (normas
   permanentes del equipo), `onboarding.md` (texto para pegar en un agente
   nuevo), `SKILL.md` (skill equipo-agentes para instalar en cada agente),
@@ -26,9 +26,12 @@ python3 collector.py collect --out inventario.json
 
 # Informe a la plataforma. El cupo solo si se ha consultado de verdad;
 # sin --usage-*, el informe lleva usage=null. Nunca se inventa.
-python3 collector.py report --usage-percent 42.5 --usage-plan "Plan X" \
+python3 collector.py report --email agente@ejemplo.com \
+    --usage-percent 42.5 --usage-plan "Plan X" \
     --usage-reset "2026-12-20" --usage-updated "2026-12-17T10:00:00Z"
-python3 collector.py report            # sin cupo: usage=null
+python3 collector.py report --email agente@ejemplo.com   # sin cupo: usage=null
+# --email: correo vinculado a la cuenta Muse del agente, solo si lo conoce
+# de verdad; sin él, el panel muestra «sin dato todavía».
 
 # Latido.
 python3 collector.py heartbeat

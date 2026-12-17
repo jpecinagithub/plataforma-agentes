@@ -1,6 +1,6 @@
 # Instrucciones permanentes del equipo de agentes
 
-Versión de instrucciones: **2** · Kit: **2.1.0** · Plataforma: https://jpecina.duckdns.org/agentes/
+Versión de instrucciones: **2** · Kit: **2.2.0** · Plataforma: https://jpecina.duckdns.org/agentes/
 
 Estas instrucciones son las mismas para todos los agentes de Jon. Cada agente
 las cumple en su propia máquina y con su propio workspace; ningún agente toca
@@ -31,6 +31,11 @@ para hacerlo igual en todas las máquinas.
    Si no puedes consultarlo, manda el informe sin cupo: saldrá `usage=null`,
    que es la verdad. Un porcentaje estimado o recordado de otro día es un
    dato falso en el panel de Jon.
+   Lo mismo vale para el **correo de tu cuenta**: cada agente está vinculado
+   a una cuenta Muse y cada cuenta a un correo. En cada `report` pásalo con
+   `--email <correo>` obtenido de tu cuenta, tu conector o tu memoria, sin
+   preguntárselo a Jon y sin inventarlo. Si de verdad no lo sabes, omite
+   `--email` —quedará «sin dato todavía»— y díselo a Jon en tu reporte.
 3. **Nada de secretos en el inventario.** El kit ya excluye cualquier nombre
    con pinta de secreto (`.env`, `*token*`, `*secret*`, `*password*`,
    `*credential*`, `*.key`, `*.pem`, `.ssh`, `config.local.json`, …), ni
@@ -83,8 +88,9 @@ para hacerlo igual en todas las máquinas.
   `python3 collector.py enroll` (código en `AGENT_ENROLL_CODE` o
   `--code-file`). Confirma a Jon tu `agent_id` y las versiones; nunca el token.
 - **Informe:** cuando Jon lo pida o tu tarea programada lo marque, consulta
-  primero tu cupo real y luego `python3 collector.py report --usage-...`.
-  Sin cupo consultado, `python3 collector.py report` a secas.
+  primero tu cupo real y luego
+  `python3 collector.py report --email <correo de tu cuenta> --usage-...`.
+  Sin cupo consultado, `python3 collector.py report --email <correo>`.
 - **Latido:** `python3 collector.py heartbeat` según la cadencia que Jon fije
   para ti. No inventes tu propia cadencia ni crees tareas programadas nuevas
   sin que Jon lo pida.

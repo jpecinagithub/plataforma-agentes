@@ -83,7 +83,7 @@ class WorkspaceFixture(unittest.TestCase):
 class InventoryTests(WorkspaceFixture):
     def test_structure_and_versions(self):
         inv = self.inventory()
-        self.assertEqual(inv["kit_version"], "2.1.0")
+        self.assertEqual(inv["kit_version"], "2.2.0")
         self.assertEqual(inv["instructions_version"], 2)
         self.assertTrue(inv["hostname"])
         for key in ("os", "cpu", "memory", "disk", "software",
@@ -93,6 +93,15 @@ class InventoryTests(WorkspaceFixture):
         self.assertIn("workspace", inv["disk"])
         self.assertIn("home", inv["disk"])
         self.assertIsNotNone(inv["disk"]["workspace"]["total_bytes"])
+
+    def test_account_email_optional_and_validated(self):
+        self.assertIsNone(self.inventory()["account_email"])
+        inv = self.inventory(email=" Agente@Ejemplo.com ")
+        self.assertEqual(inv["account_email"], "agente@ejemplo.com")
+        payload = collector.to_server_payload(inv)
+        self.assertEqual(payload["accountEmail"], "agente@ejemplo.com")
+        with self.assertRaises(SystemExit):
+            collector.clean_email("no-es-correo")
 
     def test_usage_null_by_default(self):
         self.assertIsNone(self.inventory()["usage"])
@@ -209,8 +218,8 @@ class EnrollAndReportTests(WorkspaceFixture):
                                return_value=(200, {"ok": True})) as post, \
                 mock.patch.object(
                     collector, "collect_inventory",
-                    wraps=lambda ws, usage=None: real_collect(
-                        ws, home=ws, usage=usage,
+                    wraps=lambda ws, usage=None, email=None: real_collect(
+                        ws, home=ws, usage=usage, email=email,
                         include_software=False)):
             out = io.StringIO()
             with redirect_stdout(out):

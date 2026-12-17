@@ -36,6 +36,20 @@ test('latido: cupo fuera de 0-100 se rechaza', () => {
   assert.throws(() => validateHeartbeat({ sorpresa: true }), ValidationError);
 });
 
+test('correo de cuenta: opcional, validado y normalizado a minúsculas', () => {
+  assert.equal(validateHeartbeat({}).accountEmail, null);
+  assert.equal(
+    validateHeartbeat({ accountEmail: ' Agente@Ejemplo.com ' }).accountEmail,
+    'agente@ejemplo.com',
+  );
+  assert.equal(
+    validateInventory({ accountEmail: 'agente@ejemplo.com' }).accountEmail,
+    'agente@ejemplo.com',
+  );
+  assert.throws(() => validateHeartbeat({ accountEmail: 'no-es-correo' }), ValidationError);
+  assert.throws(() => validateInventory({ accountEmail: 'a@b' }), ValidationError);
+});
+
 test('inventario: normaliza las dos listas de software y los alias', () => {
   const inv = validateInventory({
     kitVersion: '1.0.0',

@@ -135,6 +135,7 @@ test('flujo completo: setup → login → alta → inventario → MCP → revoca
       method: 'POST', headers: bearer,
       body: {
         kitVersion: '1.0.0',
+        accountEmail: 'agente@ejemplo.com',
         quota: { usedPercent: 25 },
         disk: { totalBytes: 1000, usedBytes: 250, freeBytes: 750 },
         software: { deSerie: ['Node'], instaladoPorUsuario: [{ name: 'Godot', version: '4.3' }] },
@@ -167,6 +168,7 @@ test('flujo completo: setup → login → alta → inventario → MCP → revoca
     assert.equal(r.json.agents.length, 1);
     assert.equal(r.json.agents[0].semaphore.color, 'verde');
     assert.equal(r.json.agents[0].quota.usedPercent, 25);
+    assert.equal(r.json.agents[0].accountEmail, 'agente@ejemplo.com');
     r = await call(`/api/agents/${agentId}`, { headers: auth });
     assert.equal(r.json.agent.inventory.projects[0].name, 'plataforma-agentes');
     assert.ok(r.json.agent.signals.length >= 3);
@@ -418,7 +420,7 @@ test('flujo completo: setup → login → alta → inventario → MCP → revoca
     // Kit descargable sin sesión y sin secretos
     const kitRes = await fetch(`${base}/kit/collector.py`);
     assert.equal(kitRes.status, 200);
-    assert.match(await kitRes.text(), /KIT_VERSION = "2\.1\.0"/);
+    assert.match(await kitRes.text(), /KIT_VERSION = "2\.2\.0"/);
     assert.equal((await fetch(`${base}/kit/config.local.json`)).status, 404);
 
     // Revocar: el token deja de valer; nuevo código permite re-registrarse

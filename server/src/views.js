@@ -26,6 +26,7 @@ export function agentView(row, now = new Date()) {
     kitVersion: row.kit_version,
     collectorVersion: row.collector_version,
     currentTask: row.current_task,
+    accountEmail: row.account_email || null,
     quota: row.quota || null,
     disk: row.disk || null,
     machine: row.machine || null,

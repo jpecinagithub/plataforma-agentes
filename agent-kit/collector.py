@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kit del agente v2.1 para la plataforma de agentes de Jon.
+"""Kit del agente v2.2 para la plataforma de agentes de Jon.
 
 Solo biblioteca estándar de Python 3. Subcomandos:
 
@@ -54,7 +54,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-KIT_VERSION = "2.1.0"
+KIT_VERSION = "2.2.0"
 INSTRUCTIONS_VERSION = 2
 SCHEMA_VERSION = 1
 DEFAULT_BASE_URL = "https://jpecina.duckdns.org/agentes"
@@ -806,7 +806,21 @@ def build_usage(percent=None, plan=None, reset=None, updated=None, resets_at=Non
 # Inventario completo
 # --------------------------------------------------------------------------
 
-def collect_inventory(workspace, home=None, usage=None,
+EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$")
+
+
+def clean_email(email):
+    """Correo de la cuenta Muse del agente, o None. Nunca se inventa:
+    solo llega si el agente lo pasa con --email conociéndolo de verdad."""
+    if not email:
+        return None
+    email = email.strip().lower()
+    if len(email) > 254 or not EMAIL_RE.match(email):
+        raise SystemExit("--email no es un correo válido.")
+    return email
+
+
+def collect_inventory(workspace, home=None, usage=None, email=None,
                       include_software=True,
                       folder_limit=MAX_FOLDER_INDEX):
     workspace = Path(workspace).expanduser()
@@ -842,6 +856,7 @@ def collect_inventory(workspace, home=None, usage=None,
         "folder_index_total_seen": index_total,
         "folder_index_truncated": index_truncated,
         "usage": usage,
+        "account_email": clean_email(email),
     }
 
 
@@ -880,6 +895,7 @@ def to_server_payload(inventory):
         "reportedAt": inventory.get("collected_at"),
         "kitVersion": inventory.get("kit_version"),
         "currentTask": "Informe de inventario",
+        "accountEmail": inventory.get("account_email"),
         "quota": quota,
         "disk": {
             "totalBytes": disk_ws.get("total_bytes"),
@@ -986,7 +1002,8 @@ def _usage_from_args(args):
 
 def cmd_collect(args):
     inventory = collect_inventory(resolve_workspace(args),
-                                  usage=_usage_from_args(args))
+                                  usage=_usage_from_args(args),
+                                  email=getattr(args, "email", None))
     text = json.dumps(inventory, indent=2, ensure_ascii=False)
     if args.out:
         out = Path(args.out).expanduser()
@@ -1010,7 +1027,8 @@ def cmd_report(args):
     config = _load_config_or_exit(args)
     base_url = (args.base_url or config["base_url"]).rstrip("/")
     inventory = collect_inventory(resolve_workspace(args),
-                                  usage=_usage_from_args(args))
+                                  usage=_usage_from_args(args),
+                                  email=getattr(args, "email", None))
     payload = to_server_payload(inventory)
     try:
         status, _resp = http_post_json(
@@ -1030,6 +1048,9 @@ def cmd_heartbeat(args):
     config = _load_config_or_exit(args)
     base_url = (args.base_url or config["base_url"]).rstrip("/")
     payload = {"kitVersion": KIT_VERSION, "currentTask": "Latido del kit"}
+    email = clean_email(getattr(args, "email", None))
+    if email:
+        payload["accountEmail"] = email
     try:
         status, _resp = http_post_json(
             base_url + "/api/agents/heartbeat", payload,
@@ -1224,6 +1245,14 @@ def cmd_download(args):
     return 0
 
 
+def _add_email_arg(parser):
+    parser.add_argument(
+        "--email", default=None,
+        help="Correo vinculado a tu cuenta Muse, solo si lo conoces "
+             "de verdad (tu cuenta, tu conector o tu memoria). "
+             "No lo inventes: sin esto, queda sin dato.")
+
+
 def _add_usage_args(parser):
     parser.add_argument(
         "--usage-percent", type=float, default=None,
@@ -1243,7 +1272,7 @@ def _add_usage_args(parser):
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="collector.py",
-        description="Kit del agente v2.1: inventario y reporte a la "
+        description="Kit del agente v2.2: inventario y reporte a la "
                     "plataforma de agentes de Jon.")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--workspace", default=None,
@@ -1278,15 +1307,18 @@ def build_parser():
     p_collect.add_argument("--out", default=None,
                            help="Escribe el JSON en este fichero.")
     _add_usage_args(p_collect)
+    _add_email_arg(p_collect)
     p_collect.set_defaults(func=cmd_collect)
 
     p_report = sub.add_parser(
         "report", parents=[common], help="Envía el inventario a /api/agents/inventory.")
     _add_usage_args(p_report)
+    _add_email_arg(p_report)
     p_report.set_defaults(func=cmd_report)
 
     p_heart = sub.add_parser(
         "heartbeat", parents=[common], help="Envía un latido a /api/agents/heartbeat.")
+    _add_email_arg(p_heart)
     p_heart.set_defaults(func=cmd_heartbeat)
 
     p_tasks = sub.add_parser(

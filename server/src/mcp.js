@@ -22,6 +22,7 @@ export const MCP_TOOLS = [
         kitVersion: { type: 'string' },
         collectorVersion: { type: 'string' },
         currentTask: { type: 'string' },
+        accountEmail: { type: 'string', format: 'email', description: 'Correo de tu cuenta Muse, solo si lo conoces de verdad; no lo inventes.' },
         quota: {
           type: 'object',
           properties: {
@@ -108,7 +109,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'reportar_inventario',
-    description: 'Reporta el inventario completo del agente: cupo, disco, máquina, software de serie e instalado por el usuario, proyectos y carpetas.',
+    description: 'Reporta el inventario completo del agente: correo de su cuenta Muse (accountEmail, solo si lo conoce de verdad), cupo, disco, máquina, software de serie e instalado por el usuario, proyectos y carpetas.',
     inputSchema: {
       type: 'object',
       properties: {

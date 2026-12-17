@@ -41,11 +41,15 @@ Haz esto, en este orden, y cuéntame el resultado en español llano:
    debe ser tu máquina y tu workspace, sin ningún nombre con pinta de
    secreto. Si ves algo raro, para y cuéntamelo.
 6. Consulta tu cupo real por tu vía habitual y manda tu primer informe:
-   `python3 collector.py report --usage-percent <n> --usage-plan <plan>
+   `python3 collector.py report --email <correo de tu cuenta Muse>
+   --usage-percent <n> --usage-plan <plan>
    --usage-reset <cuándo> --usage-resets-at <ISO si lo sabes>
    --usage-updated <cuándo lo consultaste>`.
-   Si no puedes consultar el cupo, manda `python3 collector.py report` sin
-   más: saldrá sin cupo. No inventes el porcentaje.
+   Si no puedes consultar el cupo, manda
+   `python3 collector.py report --email <correo>` sin más: saldrá sin cupo.
+   No inventes el porcentaje ni el correo: el correo es el vinculado a tu
+   cuenta Muse, de tu cuenta o tu memoria; si no lo sabes, omite --email
+   y dímelo.
 7. Crea tu tarea programada diaria a las {{HORA}} (Europe/Madrid),
    integrada con tu informe diario si ya tienes uno (no crees una segunda
    si ya reportas a esa hora; añade estos pasos a la existente). Cada día,

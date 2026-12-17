@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS agents (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS account_email TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS agents_name_lower_idx ON agents (lower(name));
 CREATE INDEX IF NOT EXISTS agents_token_hash_idx ON agents (token_hash) WHERE token_hash IS NOT NULL;
 CREATE INDEX IF NOT EXISTS agents_enroll_hash_idx ON agents (enroll_code_hash) WHERE enroll_code_hash IS NOT NULL;
@@ -467,6 +468,7 @@ export function createStore(pool) {
               kit_version = COALESCE($2, kit_version),
               collector_version = COALESCE($3, collector_version),
               current_task = $4,
+              account_email = COALESCE($7, account_email),
               quota = COALESCE($5::jsonb, quota),
               disk = COALESCE($6::jsonb, disk),
               updated_at = now()
@@ -479,6 +481,7 @@ export function createStore(pool) {
           data.currentTask,
           data.quota ? JSON.stringify(data.quota) : null,
           data.disk ? JSON.stringify(data.disk) : null,
+          data.accountEmail || null,
         ]);
         await client.query(
           'INSERT INTO signals (id, agent_id, kind, detail) VALUES ($1, $2, $3, $4::jsonb)',
@@ -505,6 +508,7 @@ export function createStore(pool) {
               quota = COALESCE($5::jsonb, quota),
               disk = COALESCE($6::jsonb, disk),
               machine = COALESCE($7::jsonb, machine),
+              account_email = COALESCE($8, account_email),
               updated_at = now()
           WHERE id = $1
           RETURNING *
@@ -516,6 +520,7 @@ export function createStore(pool) {
           inventory.quota ? JSON.stringify(inventory.quota) : null,
           inventory.disk ? JSON.stringify(inventory.disk) : null,
           inventory.machine ? JSON.stringify(inventory.machine) : null,
+          inventory.accountEmail || null,
         ]);
         await client.query(
           'INSERT INTO signals (id, agent_id, kind) VALUES ($1, $2, $3)',

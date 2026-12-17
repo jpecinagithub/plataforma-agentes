@@ -355,3 +355,4 @@ label.check input { width: auto; margin: 0; }
 @media (max-width: 760px) {
   .compare-table { min-width: 640px; }
 }
+.compare-table th .agent-email { display: block; font-weight: 400; font-size: .72rem; opacity: .75; overflow-wrap: anywhere; }
